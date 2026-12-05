@@ -1,0 +1,36 @@
+import { randomUUID } from "node:crypto";
+import pg from "pg";
+import { inject } from "vitest";
+
+const { Client, Pool } = pg;
+
+export interface TestDatabase {
+  pool: pg.Pool;
+  drop(): Promise<void>;
+}
+
+export async function createTestDatabase(): Promise<TestDatabase> {
+  const baseUrl = inject("databaseUrl");
+
+  const name = `test_${randomUUID().replaceAll("-", "")}`;
+
+  const admin = new Client({ connectionString: baseUrl });
+  await admin.connect();
+  await admin.query(`CREATE DATABASE ${name}`);
+  await admin.end();
+
+  const url = new URL(baseUrl);
+  url.pathname = `/${name}`;
+  const pool = new Pool({ connectionString: url.toString() });
+
+  return {
+    pool,
+    async drop() {
+      await pool.end();
+      const cleanup = new Client({ connectionString: baseUrl });
+      await cleanup.connect();
+      await cleanup.query(`DROP DATABASE ${name} WITH (FORCE)`);
+      await cleanup.end();
+    },
+  };
+}
