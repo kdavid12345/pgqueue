@@ -39,7 +39,11 @@ function assertPool(options: unknown): void {
   }
 }
 
-/** Creates a queue that uses the given connection pool. */
+/**
+ * Creates a queue that uses the given connection pool.
+ *
+ * @throws `TypeError` if `pool` is not a connection pool.
+ */
 export function createQueue(options: QueueOptions): Queue {
   assertPool(options);
   const { pool } = options;
