@@ -1,6 +1,6 @@
 import type { Pool } from "pg";
 import type { EnqueueOptions } from "./types.js";
-import { validateJob } from "./validate.js";
+import { assertOptions, assertQueryable, validateJob } from "./validate.js";
 
 export const DEFAULT_MAX_ATTEMPTS = 5;
 
@@ -8,8 +8,11 @@ export async function enqueue(
   pool: Pool,
   name: string,
   payload: unknown,
-  { runAt, maxAttempts = DEFAULT_MAX_ATTEMPTS, client = pool }: EnqueueOptions = {},
+  options: EnqueueOptions = {},
 ): Promise<string> {
+  assertOptions(options);
+  const { runAt, maxAttempts = DEFAULT_MAX_ATTEMPTS, client = pool } = options;
+  assertQueryable(client);
   // The payload is sent as a JSON string because `pg` would send a JS array as a
   // PostgreSQL array and a string as raw text, neither of which is valid jsonb.
   const json = validateJob({ name, payload, maxAttempts, runAt });

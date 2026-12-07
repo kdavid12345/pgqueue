@@ -37,3 +37,11 @@ export interface EnqueueOptions {
    */
   client?: Queryable;
 }
+
+/** Settings for claiming jobs. */
+export interface ClaimOptions {
+  /** Maximum number of jobs to take. */
+  limit: number;
+  /** How long the claimed jobs stay locked, in milliseconds. */
+  leaseMs: number;
+}
