@@ -13,6 +13,10 @@ export async function claim(pool: Pool, name: string, options: ClaimOptions): Pr
   // SKIP LOCKED: rows another claimer has locked are passed over instead of waited for.
   // MATERIALIZED makes the locking SELECT run exactly once. Otherwise the planner may
   // run it again and claim more than `limit` jobs.
+  //
+  // Index: the SELECT relies on jobs_claim_idx, on (queue, run_at, id) WHERE status = 'pending'.
+  // It holds only pending jobs, already in claim order, so the scan stops after `limit`
+  // rows without sorting, however many finished jobs the table has.
   const { rows } = await pool.query<JobRow>(
     `WITH ready AS MATERIALIZED (
        SELECT id FROM pgqueue.jobs
