@@ -1,18 +1,17 @@
 import { InvalidJobError } from "./errors.js";
 
 const MAX_QUEUE_NAME_LENGTH = 255;
-// The largest value the `integer` column max_attempts can hold.
-const MAX_MAX_ATTEMPTS = 2_147_483_647;
+// The largest value a PostgreSQL `integer` can hold.
+const MAX_INTEGER = 2_147_483_647;
+// PostgreSQL cannot store a null character or half of a surrogate pair.
+const UNSTORABLE_CHARACTER = /[\0\p{Surrogate}]/u;
 
-interface JobInput {
-  name: string;
-  payload: unknown;
-  maxAttempts: number;
-  runAt: Date | undefined;
-}
+// The parameters are `unknown` where JavaScript callers could pass another type.
 
-/** Throws `InvalidJobError` for bad input, otherwise returns the payload as JSON. */
-export function validateJob({ name, payload, maxAttempts, runAt }: JobInput): string {
+export function assertQueueName(name: unknown): void {
+  if (typeof name !== "string") {
+    throw new InvalidJobError(`Queue name must be a string, got ${typeof name}`);
+  }
   if (name.trim() === "") {
     throw new InvalidJobError("Queue name must not be empty or only whitespace");
   }
@@ -21,24 +20,73 @@ export function validateJob({ name, payload, maxAttempts, runAt }: JobInput): st
       `Queue name must be at most ${String(MAX_QUEUE_NAME_LENGTH)} characters, got ${String(name.length)}`,
     );
   }
-  if (!Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > MAX_MAX_ATTEMPTS) {
+  if (UNSTORABLE_CHARACTER.test(name)) {
+    throw new InvalidJobError("Queue name must not contain null characters or unpaired surrogates");
+  }
+}
+
+export function assertOptions(options: unknown): void {
+  if (typeof options !== "object" || options === null) {
+    throw new InvalidJobError("Options must be an object");
+  }
+}
+
+export function assertPositiveInteger(label: string, value: unknown): void {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > MAX_INTEGER) {
     throw new InvalidJobError(
-      `maxAttempts must be an integer from 1 to ${String(MAX_MAX_ATTEMPTS)}, got ${String(maxAttempts)}`,
+      `${label} must be an integer from 1 to ${String(MAX_INTEGER)}, got ${String(value)}`,
     );
   }
-  if (runAt !== undefined && Number.isNaN(runAt.getTime())) {
-    throw new InvalidJobError("runAt must be a valid Date, got an Invalid Date");
+}
+
+export function assertQueryable(client: unknown): void {
+  const query = (client as { query?: unknown } | null | undefined)?.query;
+  if (typeof query !== "function") {
+    throw new InvalidJobError("client must have a query method, such as a pg PoolClient");
+  }
+}
+
+interface JobInput {
+  name: string;
+  payload: unknown;
+  maxAttempts: number;
+  runAt: unknown;
+}
+
+/** Throws `InvalidJobError` for bad input, otherwise returns the payload as JSON. */
+export function validateJob({ name, payload, maxAttempts, runAt }: JobInput): string {
+  assertQueueName(name);
+  assertPositiveInteger("maxAttempts", maxAttempts);
+  if (runAt !== undefined && !(runAt instanceof Date && !Number.isNaN(runAt.getTime()))) {
+    throw new InvalidJobError("runAt must be a valid Date");
   }
   return serializePayload(payload);
 }
 
 // The built-in type says `string`, but undefined and functions give `undefined`.
-const stringify: (value: unknown) => string | undefined = (value) => JSON.stringify(value);
+const stringify: (
+  value: unknown,
+  replacer: (key: string, value: unknown) => unknown,
+) => string | undefined = (value, replacer) => JSON.stringify(value, replacer);
 
 function serializePayload(payload: unknown): string {
+  let problem: string | undefined;
+  // Finds values that JSON.stringify accepts but that would be rejected or changed.
+  const inspect = (key: string, value: unknown): unknown => {
+    if (
+      UNSTORABLE_CHARACTER.test(key) ||
+      (typeof value === "string" && UNSTORABLE_CHARACTER.test(value))
+    ) {
+      problem = "it contains a null character or an unpaired surrogate";
+    } else if (typeof value === "number" && !Number.isFinite(value)) {
+      problem = `it contains ${String(value)}, which JSON would turn into null`;
+    }
+    return value;
+  };
+
   let json: string | undefined;
   try {
-    json = stringify(payload);
+    json = stringify(payload, inspect);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     throw new InvalidJobError(`Payload cannot be serialized to JSON: ${reason}`, { cause: error });
@@ -47,6 +95,9 @@ function serializePayload(payload: unknown): string {
     throw new InvalidJobError(
       `Payload cannot be serialized to JSON: got ${typeof payload}. Pass null for an empty payload`,
     );
+  }
+  if (problem !== undefined) {
+    throw new InvalidJobError(`Payload cannot be stored: ${problem}`);
   }
   return json;
 }

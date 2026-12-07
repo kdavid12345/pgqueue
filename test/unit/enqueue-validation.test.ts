@@ -4,7 +4,7 @@ import { createQueue, InvalidJobError, type EnqueueOptions } from "../../src/ind
 
 describe("enqueue input validation", () => {
   const query = vi.fn();
-  const queue = createQueue({ pool: { query } as unknown as Pool });
+  const queue = createQueue({ pool: { query, connect: vi.fn() } as unknown as Pool });
 
   const circular: Record<string, unknown> = {};
   circular["self"] = circular;
@@ -34,6 +34,18 @@ describe("enqueue input validation", () => {
     await expectRejected(/at most 255 characters, got 256/i, "a".repeat(256), {});
   });
 
+  it.each([42, null, undefined])("rejects the non-string queue name %s", async (name) => {
+    await expectRejected(/queue name must be a string/i, name as unknown as string, {});
+  });
+
+  it.each(["a\0b", "a\uD800b"])("rejects the unstorable queue name %j", async (name) => {
+    await expectRejected(/queue name must not contain/i, name, {});
+  });
+
+  it.each([null, 5, "now"])("rejects the options %j", async (options) => {
+    await expectRejected(/options must be an object/i, "emails", {}, options as EnqueueOptions);
+  });
+
   it.each([0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 31])(
     "rejects maxAttempts %s",
     async (maxAttempts) => {
@@ -45,6 +57,18 @@ describe("enqueue input validation", () => {
     await expectRejected(/runAt must be a valid Date/i, "emails", {}, { runAt: new Date("nope") });
   });
 
+  it("rejects a runAt that is not a Date", async () => {
+    const options = { runAt: "2030-01-01" } as unknown as EnqueueOptions;
+
+    await expectRejected(/runAt must be a valid Date/i, "emails", {}, options);
+  });
+
+  it.each([null, {}])("rejects the client %j", async (client) => {
+    const options = { client } as unknown as EnqueueOptions;
+
+    await expectRejected(/client must have a query method/i, "emails", {}, options);
+  });
+
   it.each([
     ["a circular object", circular],
     ["a BigInt", { total: 1n }],
@@ -52,6 +76,22 @@ describe("enqueue input validation", () => {
     ["a function", () => 1],
   ])("rejects a payload that is %s", async (_label, payload) => {
     await expectRejected(/payload cannot be serialized to JSON/i, "emails", payload);
+  });
+
+  it.each([
+    ["a null character in a value", { a: ["x\0"] }],
+    ["a null character in a key", { "x\0": 1 }],
+    ["an unpaired surrogate", { a: "\uD800" }],
+    ["NaN", { total: Number.NaN }],
+    ["Infinity", [Number.POSITIVE_INFINITY]],
+  ])("rejects a payload containing %s", async (_label, payload) => {
+    await expectRejected(/payload cannot be stored/i, "emails", payload);
+  });
+
+  it("accepts emoji and a literal backslash sequence", async () => {
+    await queue.enqueue("emails 📧", { text: "📧 \\u0000" });
+
+    expect(query).toHaveBeenCalledOnce();
   });
 
   it("accepts values on the limits", async () => {

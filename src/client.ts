@@ -1,7 +1,8 @@
 import type { Pool } from "pg";
+import { claim } from "./claim.js";
 import { enqueue } from "./enqueue.js";
 import { migrate } from "./migrate.js";
-import type { EnqueueOptions } from "./types.js";
+import type { ClaimOptions, EnqueueOptions, Job } from "./types.js";
 
 /** Options for {@link createQueue}. */
 export interface QueueOptions {
@@ -20,12 +21,32 @@ export interface Queue {
    * @throws `InvalidJobError` if the input is invalid.
    */
   enqueue(name: string, payload: unknown, options?: EnqueueOptions): Promise<string>;
+  /**
+   * Atomically takes up to `limit` ready jobs from the queue called `name` and marks
+   * them running. Each job goes to only one of any concurrent callers.
+   * Jobs are returned ordered by `runAt`, then id.
+   *
+   * @throws `InvalidJobError` if the input is invalid.
+   */
+  claim(name: string, options: ClaimOptions): Promise<Job[]>;
+}
+
+function assertPool(options: unknown): void {
+  const pool = (options as { pool?: { query?: unknown; connect?: unknown } } | null | undefined)
+    ?.pool;
+  if (typeof pool?.query !== "function" || typeof pool.connect !== "function") {
+    throw new TypeError("createQueue needs a pg Pool: createQueue({ pool })");
+  }
 }
 
 /** Creates a queue that uses the given connection pool. */
-export function createQueue({ pool }: QueueOptions): Queue {
+export function createQueue(options: QueueOptions): Queue {
+  assertPool(options);
+  const { pool } = options;
+
   return {
     migrate: () => migrate(pool),
     enqueue: (name, payload, options) => enqueue(pool, name, payload, options),
+    claim: (name, options) => claim(pool, name, options),
   };
 }
