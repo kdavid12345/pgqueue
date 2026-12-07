@@ -20,10 +20,20 @@ export interface Job<P = unknown> {
   finishedAt: Date | null;
 }
 
+/** Anything that can run a query, such as a `Pool` or a `PoolClient` from `pg`. */
+export interface Queryable {
+  query(text: string, values?: unknown[]): Promise<{ rows: unknown[] }>;
+}
+
 /** Optional settings for a new job. */
 export interface EnqueueOptions {
   /** Earliest time the job may run. Defaults to now. */
   runAt?: Date;
   /** Maximum number of attempts. Defaults to 5. */
   maxAttempts?: number;
+  /**
+   * Run the insert on this connection instead of the queue's pool. Pass the client
+   * holding your open transaction, and the job exists only if that transaction commits.
+   */
+  client?: Queryable;
 }
