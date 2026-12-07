@@ -16,6 +16,8 @@ export interface Queue {
   /**
    * Adds one pending job to the queue called `name` and returns its id.
    * The payload is stored as JSON.
+   *
+   * @throws `InvalidJobError` if the input is invalid.
    */
   enqueue(name: string, payload: unknown, options?: EnqueueOptions): Promise<string>;
 }
