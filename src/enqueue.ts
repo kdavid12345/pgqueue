@@ -1,0 +1,25 @@
+import type { Pool } from "pg";
+import type { EnqueueOptions } from "./types.js";
+
+export const DEFAULT_MAX_ATTEMPTS = 5;
+
+export async function enqueue(
+  pool: Pool,
+  name: string,
+  payload: unknown,
+  { runAt, maxAttempts = DEFAULT_MAX_ATTEMPTS }: EnqueueOptions = {},
+): Promise<string> {
+  // The payload is stringified here because `pg` would send a JS array as a
+  // PostgreSQL array and a string as raw text, neither of which is valid jsonb.
+  // The default run_at comes from the database clock, not from this process.
+  const { rows } = await pool.query<{ id: string }>(
+    `INSERT INTO pgqueue.jobs (queue, payload, max_attempts, run_at)
+     VALUES ($1, $2, $3, COALESCE($4, now()))
+     RETURNING id`,
+    [name, JSON.stringify(payload), maxAttempts, runAt ?? null],
+  );
+
+  const [row] = rows;
+  if (!row) throw new Error("INSERT into pgqueue.jobs returned no row");
+  return row.id;
+}
