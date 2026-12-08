@@ -19,7 +19,8 @@
     "verbatimModuleSyntax": true,
     "isolatedModules": true,
     "skipLibCheck": true,
-    "forceConsistentCasingInFileNames": true
+    "forceConsistentCasingInFileNames": true,
+    "stableTypeOrdering": true
   },
   "include": ["src", "test", "*.config.ts", "*.config.mjs"]
 }
