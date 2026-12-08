@@ -36,7 +36,11 @@ export interface WorkerOptions {
 
 /** A running worker, as returned by `queue.work()`. */
 export interface Worker {
-  /** Stops claiming jobs. Resolves once the running jobs have ended. */
+  /**
+   * Stops claiming jobs, and resolves once the running jobs have finished and
+   * been marked. Jobs that were not claimed stay pending. Safe to call again:
+   * every call returns the same promise.
+   */
   stop(): Promise<void>;
 }
 

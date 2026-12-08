@@ -36,14 +36,24 @@ export function startWorker<P>(
     running.add(run);
   }
 
-  // Waits for the next poll, but no longer than it takes a running job to end.
+  // Ends the current wait for work early. Does nothing when the loop is not waiting.
+  let wake: () => void = () => undefined;
+
+  // Waits for the next poll, but no longer than it takes a running job to end
+  // or `stop()` to be called.
   async function waitForWork(): Promise<void> {
+    // `stop()` may have been called during the claim, when there was nothing to wake.
+    if (stopping) return;
+
     const timer = new AbortController();
-    try {
-      await Promise.race([sleep(pollIntervalMs, undefined, { signal: timer.signal }), ...running]);
-    } finally {
+    wake = () => {
       timer.abort();
-    }
+    };
+    // The sleep can only reject by being aborted, which just means "wake up".
+    const nextPoll = sleep(pollIntervalMs, undefined, { signal: timer.signal }).catch(
+      () => undefined,
+    );
+    await Promise.race([nextPoll, ...running]).finally(wake);
   }
 
   async function loop(): Promise<void> {
@@ -60,11 +70,13 @@ export function startWorker<P>(
     await Promise.all(running);
   }
 
-  const finished = loop();
+  // The loop starts after `work()` returns, so an immediate `stop()` claims nothing.
+  const finished = Promise.resolve().then(loop);
 
   return {
     stop() {
       stopping = true;
+      wake();
       return finished;
     },
   };
