@@ -20,6 +20,12 @@ export interface Job<P = unknown> {
   finishedAt: Date | null;
 }
 
+/**
+ * Processes one job. Returning (or resolving) means success, and throwing
+ * (or rejecting) means failure.
+ */
+export type Handler<P = unknown> = (job: Job<P>) => void | Promise<void>;
+
 /** Anything that can run a query, such as a `Pool` or a `PoolClient` from `pg`. */
 export interface Queryable {
   query(text: string, values?: unknown[]): Promise<{ rows: unknown[] }>;
