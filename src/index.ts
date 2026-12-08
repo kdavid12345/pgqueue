@@ -1,3 +1,12 @@
 export { createQueue, type Queue, type QueueOptions } from "./client.js";
 export { InvalidJobError } from "./errors.js";
-export type { ClaimOptions, EnqueueOptions, Handler, Job, JobStatus, Queryable } from "./types.js";
+export type {
+  ClaimOptions,
+  EnqueueOptions,
+  Handler,
+  Job,
+  JobStatus,
+  Queryable,
+  Worker,
+  WorkerOptions,
+} from "./types.js";

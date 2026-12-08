@@ -26,6 +26,18 @@ export interface Job<P = unknown> {
  */
 export type Handler<P = unknown> = (job: Job<P>) => void | Promise<void>;
 
+/** Settings for a worker. */
+export interface WorkerOptions {
+  /** How long an idle worker waits before looking for jobs again. Defaults to 1000. */
+  pollIntervalMs?: number;
+}
+
+/** A running worker, as returned by `queue.work()`. */
+export interface Worker {
+  /** Stops claiming jobs. Resolves once the worker's loop has ended. */
+  stop(): Promise<void>;
+}
+
 /** Anything that can run a query, such as a `Pool` or a `PoolClient` from `pg`. */
 export interface Queryable {
   query(text: string, values?: unknown[]): Promise<{ rows: unknown[] }>;

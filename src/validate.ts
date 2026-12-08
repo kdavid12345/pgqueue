@@ -39,6 +39,12 @@ export function assertPositiveInteger(label: string, value: unknown): void {
   }
 }
 
+export function assertFunction(label: string, value: unknown): void {
+  if (typeof value !== "function") {
+    throw new InvalidJobError(`${label} must be a function, got ${typeof value}`);
+  }
+}
+
 export function assertQueryable(client: unknown): void {
   const query = (client as { query?: unknown } | null | undefined)?.query;
   if (typeof query !== "function") {
