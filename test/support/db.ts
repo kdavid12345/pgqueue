@@ -23,10 +23,22 @@ export async function createTestDatabase(): Promise<TestDatabase> {
   url.pathname = `/${name}`;
   const pool = new Pool({ connectionString: url.toString() });
 
+  // `pool.end()` resolves before its connections have finished closing. Dropping the
+  // database then terminates them, and `pg` reports that as an uncaught error.
+  const closed: Promise<void>[] = [];
+  pool.on("connect", (client) => {
+    closed.push(
+      new Promise((resolve) => {
+        client.once("end", resolve);
+      }),
+    );
+  });
+
   return {
     pool,
     async drop() {
       await pool.end();
+      await Promise.all(closed);
       const cleanup = new Client({ connectionString: baseUrl });
       await cleanup.connect();
       await cleanup.query(`DROP DATABASE ${name} WITH (FORCE)`);

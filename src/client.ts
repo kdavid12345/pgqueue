@@ -2,7 +2,8 @@ import type { Pool } from "pg";
 import { claim } from "./claim.js";
 import { enqueue } from "./enqueue.js";
 import { migrate } from "./migrate.js";
-import type { ClaimOptions, EnqueueOptions, Job } from "./types.js";
+import type { ClaimOptions, EnqueueOptions, Handler, Job, Worker, WorkerOptions } from "./types.js";
+import { startWorker } from "./worker.js";
 
 /** Options for {@link createQueue}. */
 export interface QueueOptions {
@@ -29,6 +30,13 @@ export interface Queue {
    * @throws `InvalidJobError` if the input is invalid.
    */
   claim(name: string, options: ClaimOptions): Promise<Job[]>;
+  /**
+   * Starts a worker that processes jobs from the queue called `name`.
+   * `P` is the expected payload type. It is not checked at runtime.
+   *
+   * @throws `InvalidJobError` if the input is invalid.
+   */
+  work<P = unknown>(name: string, handler: Handler<P>, options?: WorkerOptions): Worker;
 }
 
 function assertPool(options: unknown): void {
@@ -52,5 +60,6 @@ export function createQueue(options: QueueOptions): Queue {
     migrate: () => migrate(pool),
     enqueue: (name, payload, options) => enqueue(pool, name, payload, options),
     claim: (name, options) => claim(pool, name, options),
+    work: (name, handler, options) => startWorker(pool, name, handler, options),
   };
 }

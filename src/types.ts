@@ -26,6 +26,30 @@ export interface Job<P = unknown> {
  */
 export type Handler<P = unknown> = (job: Job<P>) => void | Promise<void>;
 
+/** Settings for a worker. */
+export interface WorkerOptions {
+  /** The most jobs to run at the same time. Defaults to 1. */
+  concurrency?: number;
+  /** How long an idle worker waits before looking for jobs again. Defaults to 1000. */
+  pollIntervalMs?: number;
+  /**
+   * Called with database and network errors. The worker keeps going, waiting longer
+   * after each failed claim. Errors thrown by a handler are not passed here: they are
+   * stored on the job. Defaults to emitting a Node.js process warning.
+   */
+  onError?: (error: unknown) => void | Promise<void>;
+}
+
+/** A running worker, as returned by `queue.work()`. */
+export interface Worker {
+  /**
+   * Stops claiming jobs, and resolves once the running jobs have finished and
+   * been marked. Jobs that were not claimed stay pending. Safe to call again:
+   * every call returns the same promise.
+   */
+  stop(): Promise<void>;
+}
+
 /** Anything that can run a query, such as a `Pool` or a `PoolClient` from `pg`. */
 export interface Queryable {
   query(text: string, values?: unknown[]): Promise<{ rows: unknown[] }>;
