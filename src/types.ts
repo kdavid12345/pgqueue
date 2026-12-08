@@ -32,6 +32,12 @@ export interface WorkerOptions {
   concurrency?: number;
   /** How long an idle worker waits before looking for jobs again. Defaults to 1000. */
   pollIntervalMs?: number;
+  /**
+   * Called with database and network errors. The worker keeps going, waiting longer
+   * after each failed claim. Errors thrown by a handler are not passed here: they are
+   * stored on the job. Defaults to emitting a Node.js process warning.
+   */
+  onError?: (error: unknown) => void | Promise<void>;
 }
 
 /** A running worker, as returned by `queue.work()`. */

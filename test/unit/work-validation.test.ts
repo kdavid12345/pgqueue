@@ -37,6 +37,10 @@ describe("work input validation", () => {
     expectRejected(/concurrency must be an integer/i, "emails", handler, { concurrency: value });
   });
 
+  it.each([null, "log"])("rejects onError %j", (value) => {
+    expectRejected(/onError must be a function/i, "emails", handler, { onError: value });
+  });
+
   it.each([0, -1, 1.5, Number.NaN, 2 ** 31, "100"])("rejects pollIntervalMs %j", (value) => {
     expectRejected(/pollIntervalMs must be an integer/i, "emails", handler, {
       pollIntervalMs: value,
