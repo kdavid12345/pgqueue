@@ -28,13 +28,15 @@ export type Handler<P = unknown> = (job: Job<P>) => void | Promise<void>;
 
 /** Settings for a worker. */
 export interface WorkerOptions {
+  /** The most jobs to run at the same time. Defaults to 1. */
+  concurrency?: number;
   /** How long an idle worker waits before looking for jobs again. Defaults to 1000. */
   pollIntervalMs?: number;
 }
 
 /** A running worker, as returned by `queue.work()`. */
 export interface Worker {
-  /** Stops claiming jobs. Resolves once the worker's loop has ended. */
+  /** Stops claiming jobs. Resolves once the running jobs have ended. */
   stop(): Promise<void>;
 }
 

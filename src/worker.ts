@@ -13,7 +13,7 @@ import {
 export const DEFAULT_POLL_INTERVAL_MS = 1_000;
 const LEASE_MS = 30_000;
 
-/** Starts a loop that claims jobs from one queue and runs them, one at a time. */
+/** Starts a loop that claims jobs from one queue and runs up to `concurrency` at once. */
 export function startWorker<P>(
   pool: Pool,
   name: string,
@@ -23,18 +23,41 @@ export function startWorker<P>(
   assertQueueName(name);
   assertFunction("handler", handler);
   assertOptions(options);
-  const { pollIntervalMs = DEFAULT_POLL_INTERVAL_MS } = options;
+  const { concurrency = 1, pollIntervalMs = DEFAULT_POLL_INTERVAL_MS } = options;
+  assertPositiveInteger("concurrency", concurrency);
   assertPositiveInteger("pollIntervalMs", pollIntervalMs);
 
   let stopping = false;
+  // The jobs in flight. Each removes itself when it ends, which frees its slot.
+  const running = new Set<Promise<unknown>>();
+
+  function start(job: Job<P>): void {
+    const run: Promise<unknown> = runJob(pool, job, handler).finally(() => running.delete(run));
+    running.add(run);
+  }
+
+  // Waits for the next poll, but no longer than it takes a running job to end.
+  async function waitForWork(): Promise<void> {
+    const timer = new AbortController();
+    try {
+      await Promise.race([sleep(pollIntervalMs, undefined, { signal: timer.signal }), ...running]);
+    } finally {
+      timer.abort();
+    }
+  }
 
   async function loop(): Promise<void> {
     while (!stopping) {
-      const [job] = await claim(pool, name, { limit: 1, leaseMs: LEASE_MS });
-      // After a job, look for the next one at once. Wait only when there was none.
-      if (job) await runJob(pool, job as Job<P>, handler);
-      else await sleep(pollIntervalMs);
+      const free = concurrency - running.size;
+      const jobs = await claim(pool, name, { limit: free, leaseMs: LEASE_MS });
+      for (const job of jobs) start(job as Job<P>);
+
+      // With every slot taken, wait for one. With fewer jobs than asked for, the
+      // queue is empty, so wait. Otherwise claim again at once.
+      if (running.size === concurrency) await Promise.race(running);
+      else if (jobs.length < free) await waitForWork();
     }
+    await Promise.all(running);
   }
 
   const finished = loop();
