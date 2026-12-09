@@ -22,8 +22,9 @@ export interface Job<P = unknown> {
 
 /**
  * Processes one job. Returning (or resolving) marks the job succeeded. Throwing
- * (or rejecting) marks it dead, with the error message stored in `lastError`.
- * Retries are not implemented yet, so a failed job is not run again.
+ * (or rejecting) stores the error message in `lastError`, then either schedules a
+ * retry with growing delays, or, once `maxAttempts` attempts have failed, marks the
+ * job dead.
  */
 export type Handler<P = unknown> = (job: Job<P>) => void | Promise<void>;
 

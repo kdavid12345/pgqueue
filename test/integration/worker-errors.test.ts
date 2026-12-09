@@ -122,7 +122,7 @@ describe("worker infrastructure errors", () => {
   });
 
   it("does not report errors thrown by the handler", async () => {
-    const id = await queue.enqueue("emails", {});
+    const id = await queue.enqueue("emails", {}, { maxAttempts: 1 });
     const onError = vi.fn();
 
     work(

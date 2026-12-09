@@ -27,8 +27,9 @@ describe("runJob", () => {
     await db.pool.query("TRUNCATE pgqueue.jobs");
   });
 
+  // With one attempt allowed, the first failure is final. Retries are tested in run-job-retry.
   async function claimOne(): Promise<Job<Email>> {
-    await queue.enqueue("emails", { to: "a@example.com" });
+    await queue.enqueue("emails", { to: "a@example.com" }, { maxAttempts: 1 });
     const [job] = await queue.claim("emails", { limit: 1, leaseMs: 30_000 });
     if (!job) throw new Error("Nothing to claim");
     return job as Job<Email>;

@@ -1,8 +1,8 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Pool } from "pg";
 import { claim } from "./claim.js";
-import { markDead, markSucceeded } from "./finish.js";
-import { computeBackoff } from "./retry.js";
+import { markDead, markRetry, markSucceeded } from "./finish.js";
+import { computeBackoff, decideOutcome, DEFAULT_BACKOFF, type DecideOptions } from "./retry.js";
 import type { Handler, Job, Worker, WorkerOptions } from "./types.js";
 import {
   assertFunction,
@@ -64,7 +64,7 @@ export function startWorker<P>(
   function start(job: Job<P>): void {
     // `runJob` only rejects if the outcome could not be saved. The job then stays
     // `running`.
-    const run: Promise<unknown> = runJob(pool, job, handler)
+    const run: Promise<unknown> = runJob(pool, job, handler, { backoff: DEFAULT_BACKOFF, random })
       .catch(report)
       .finally(() => running.delete(run));
     running.add(run);
@@ -125,14 +125,24 @@ export function startWorker<P>(
   };
 }
 
-/** Runs a claimed job through the handler and records the outcome. */
-export async function runJob<P>(pool: Pool, job: Job<P>, handler: Handler<P>): Promise<void> {
+/**
+ * Runs a claimed job through the handler and records the outcome. When the handler
+ * throws, `decideOutcome` chooses between a retry and giving up, and this function
+ * only carries that out.
+ */
+export async function runJob<P>(
+  pool: Pool,
+  job: Job<P>,
+  handler: Handler<P>,
+  retry: Partial<DecideOptions> = {},
+): Promise<void> {
   try {
     await handler(job);
   } catch (error) {
-    // TEMPORARY (milestone 2): a failed job is dead at once, whatever maxAttempts
-    // says. This logic will be replaced later with retries.
-    await markDead(pool, job.id, errorMessage(error));
+    const message = errorMessage(error);
+    const outcome = decideOutcome(job, error, { backoff: DEFAULT_BACKOFF, ...retry });
+    if (outcome.kind === "retry") await markRetry(pool, job.id, message, outcome.delayMs);
+    else await markDead(pool, job.id, message);
     return;
   }
   // A database error here is not the job's fault.
