@@ -117,6 +117,78 @@ A handler that returns marks its job succeeded. A handler that throws stores the
 
 `worker.stop()` takes no new jobs, waits for the running ones to finish, and returns the same promise if called again. Wait for it before closing the pool.
 
+## Retries and dead jobs
+
+When a handler throws (or rejects, or times out), the error message is stored in `last_error` and one of two things happens:
+
+- The job has attempts left: it goes back to `pending` and is tried again after a delay. The delay is a random time up to `baseMs`, doubling with every failure and never more than `maxMs` (see the `backoff` option). The randomness keeps many failing jobs from retrying at the same moment.
+- The job has used up its `maxAttempts` (5 by default, set per job in `enqueue`): it is marked `dead`, keeps its last error, and is never run again.
+
+Some failures are not worth retrying, like a payload that refers to a user who does not exist. Throw `NonRetryableError` and the job is marked dead after that one attempt, whatever `maxAttempts` says:
+
+```js
+import { NonRetryableError } from "pgqueue";
+
+queue.work("emails", async (job) => {
+  const user = await findUser(job.payload.userId);
+  if (!user) throw new NonRetryableError(`User ${job.payload.userId} does not exist`);
+  await sendEmail(user.email);
+});
+```
+
+A failing job never holds up the others: it waits for its retry while the worker carries on with the rest of the queue.
+
+### Timeouts
+
+With `timeoutMs` set, a handler that runs too long fails with a `TimeoutError` and follows the rules above. The handler gets an `AbortSignal` as its second argument, which is aborted at the timeout:
+
+```js
+queue.work(
+  "reports",
+  async (job, signal) => {
+    const response = await fetch(job.payload.url, { signal });
+    // ...
+  },
+  { timeoutMs: 30_000 },
+);
+```
+
+JavaScript cannot kill a running function. A handler that ignores the signal keeps running in the background after the timeout, while its job is retried, so two runs of the same job can overlap. Pass the signal to whatever supports it (`fetch`, timers, database drivers) or check `signal.aborted` yourself.
+
+### Avoiding duplicate jobs
+
+Give `enqueue` a `uniqueKey` and enqueueing the same key again, in the same queue, creates no new job while the first is pending or running. You get the existing job's id back, and the existing job is kept as it was, so the new payload is ignored. Once the job has succeeded or died, the key can be used again.
+
+```js
+await queue.enqueue("emails", { to: email }, { uniqueKey: `welcome-${userId}` });
+```
+
+## Delivery guarantees
+
+**Jobs are delivered at least once.** A job is never lost once `enqueue` has committed, but it can run more than once. This is true of every queue that retries, and it follows from how failure works: a handler can do all of its work and then fail before the result is saved, or time out while still running. The queue cannot tell that from a handler that did nothing, so it tries again.
+
+So **handlers must be idempotent**: running one twice must have the same effect as running it once. A small example, for a handler that charges a customer:
+
+```js
+queue.work("charges", async (job, signal) => {
+  const { orderId, amountCents } = job.payload;
+
+  // Safe to repeat: the provider returns the first charge for a key it has seen.
+  await payments.charge({ amountCents, idempotencyKey: `order-${orderId}` });
+
+  // Also safe to repeat: setting a value, not adding to it.
+  await db.query("UPDATE orders SET status = 'paid' WHERE id = $1", [orderId]);
+});
+```
+
+The two lines above are idempotent. These are not: `UPDATE accounts SET balance = balance - 10`, appending a row without a unique constraint, and sending an email without remembering that it was sent. Give such work an idempotency key, a unique constraint, or a check for what has already been done.
+
+A few more things to know:
+
+- A job that was claimed by a worker that then crashed stays `running`. Recovering such jobs is not implemented yet.
+- `uniqueKey` prevents duplicate _jobs_. It does not make a job run only once.
+- Failures are recorded in `last_error` only. Earlier errors of a job are overwritten by later ones.
+
 ### Other examples
 
 The `examples/` folder has a producer and a worker you can run in two terminals. Build once, then start each in its own terminal:

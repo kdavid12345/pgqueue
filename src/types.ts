@@ -28,6 +28,10 @@ export interface Job<P = unknown> {
  * retry with growing delays, or, once `maxAttempts` attempts have failed, marks the
  * job dead. Throw `NonRetryableError` to skip the retries.
  *
+ * Delivery is at least once: a job can run more than once, for example when a handler
+ * finishes its work but then fails or times out. Write handlers so that running one
+ * twice has the same effect as running it once.
+ *
  * With the worker's `timeoutMs` set, `signal` is aborted when the handler runs too
  * long, and the job fails with a `TimeoutError`. JavaScript cannot kill a running
  * function, so the handler keeps running unless it watches `signal` and stops itself.
