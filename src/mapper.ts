@@ -4,6 +4,7 @@ import type { Job, JobStatus } from "./types.js";
 export interface JobRow<P = unknown> {
   id: string;
   queue: string;
+  unique_key: string | null;
   payload: P;
   status: JobStatus;
   attempts: number;
@@ -20,6 +21,7 @@ export function toJob<P>(row: JobRow<P>): Job<P> {
   return {
     id: row.id,
     queue: row.queue,
+    uniqueKey: row.unique_key,
     payload: row.payload,
     status: row.status,
     attempts: row.attempts,

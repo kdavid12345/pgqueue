@@ -9,6 +9,7 @@ describe("the handler timeout timer", () => {
   const job: Job = {
     id: "1",
     queue: "emails",
+    uniqueKey: null,
     payload: {},
     status: "running",
     attempts: 1,

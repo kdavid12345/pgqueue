@@ -8,21 +8,31 @@ const UNSTORABLE_CHARACTER = /[\0\p{Surrogate}]/u;
 
 // The parameters are `unknown` where JavaScript callers could pass another type.
 
-export function assertQueueName(name: unknown): void {
-  if (typeof name !== "string") {
-    throw new InvalidJobError(`Queue name must be a string, got ${typeof name}`);
+// Checks a short text that identifies something, like a queue name or a unique key.
+function assertIdentifier(label: string, value: unknown): void {
+  if (typeof value !== "string") {
+    throw new InvalidJobError(`${label} must be a string, got ${typeof value}`);
   }
-  if (name.trim() === "") {
-    throw new InvalidJobError("Queue name must not be empty or only whitespace");
+  if (value.trim() === "") {
+    throw new InvalidJobError(`${label} must not be empty or only whitespace`);
   }
-  if (name.length > MAX_QUEUE_NAME_LENGTH) {
+  if (value.length > MAX_QUEUE_NAME_LENGTH) {
     throw new InvalidJobError(
-      `Queue name must be at most ${String(MAX_QUEUE_NAME_LENGTH)} characters, got ${String(name.length)}`,
+      `${label} must be at most ${String(MAX_QUEUE_NAME_LENGTH)} characters, got ${String(value.length)}`,
     );
   }
-  if (UNSTORABLE_CHARACTER.test(name)) {
-    throw new InvalidJobError("Queue name must not contain null characters or unpaired surrogates");
+  if (UNSTORABLE_CHARACTER.test(value)) {
+    throw new InvalidJobError(`${label} must not contain null characters or unpaired surrogates`);
   }
+}
+
+export function assertQueueName(name: unknown): void {
+  assertIdentifier("Queue name", name);
+}
+
+/** The key is optional, so `undefined` is fine. Anything else must be a valid text. */
+export function assertUniqueKey(uniqueKey: unknown): void {
+  if (uniqueKey !== undefined) assertIdentifier("uniqueKey", uniqueKey);
 }
 
 export function assertOptions(options: unknown): void {
@@ -57,11 +67,13 @@ interface JobInput {
   payload: unknown;
   maxAttempts: number;
   runAt: unknown;
+  uniqueKey: unknown;
 }
 
 /** Throws `InvalidJobError` for bad input, otherwise returns the payload as JSON. */
-export function validateJob({ name, payload, maxAttempts, runAt }: JobInput): string {
+export function validateJob({ name, payload, maxAttempts, runAt, uniqueKey }: JobInput): string {
   assertQueueName(name);
+  assertUniqueKey(uniqueKey);
   assertPositiveInteger("maxAttempts", maxAttempts);
   if (runAt !== undefined && !(runAt instanceof Date && !Number.isNaN(runAt.getTime()))) {
     throw new InvalidJobError("runAt must be a valid Date");

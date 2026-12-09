@@ -5,6 +5,7 @@ describe("toJob", () => {
   const row: JobRow = {
     id: "9007199254740993",
     queue: "emails",
+    unique_key: "welcome-7",
     payload: { user_id: 7, tags: ["a"] },
     status: "running",
     attempts: 2,
@@ -20,6 +21,7 @@ describe("toJob", () => {
     expect(toJob(row)).toStrictEqual({
       id: "9007199254740993",
       queue: "emails",
+      uniqueKey: "welcome-7",
       payload: { user_id: 7, tags: ["a"] },
       status: "running",
       attempts: 2,
@@ -33,8 +35,15 @@ describe("toJob", () => {
   });
 
   it("keeps nullable columns as null", () => {
-    const job = toJob({ ...row, locked_until: null, last_error: null, finished_at: null });
+    const job = toJob({
+      ...row,
+      unique_key: null,
+      locked_until: null,
+      last_error: null,
+      finished_at: null,
+    });
 
+    expect(job.uniqueKey).toBeNull();
     expect(job.lockedUntil).toBeNull();
     expect(job.lastError).toBeNull();
     expect(job.finishedAt).toBeNull();

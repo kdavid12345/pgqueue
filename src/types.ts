@@ -6,6 +6,8 @@ export interface Job<P = unknown> {
   /** Database identifier. A string because it is a `bigint` column. */
   id: string;
   queue: string;
+  /** The key given when the job was enqueued, if any. */
+  uniqueKey: string | null;
   payload: P;
   status: JobStatus;
   /** How many times the job has been claimed. */
@@ -102,6 +104,14 @@ export interface EnqueueOptions {
   runAt?: Date;
   /** Maximum number of attempts. Defaults to 5. */
   maxAttempts?: number;
+  /**
+   * Makes the job unique within its queue while it is pending or running. Enqueueing
+   * the same key again then creates no new job, and returns the id of the existing
+   * one, which is kept exactly as it was: the new payload and options are ignored.
+   * Once that job has succeeded or died, the key can be used again. Up to 255
+   * characters.
+   */
+  uniqueKey?: string;
   /**
    * Run the insert on this connection instead of the queue's pool. Pass the client
    * holding your open transaction, and the job exists only if that transaction commits.

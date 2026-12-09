@@ -46,6 +46,26 @@ describe("enqueue input validation", () => {
     await expectRejected(/options must be an object/i, "emails", {}, options as EnqueueOptions);
   });
 
+  it.each([
+    ["", /uniqueKey must not be empty/i],
+    ["   ", /uniqueKey must not be empty/i],
+    ["k".repeat(256), /uniqueKey must be at most 255 characters, got 256/i],
+    ["a\0b", /uniqueKey must not contain/i],
+    ["a\uD800b", /uniqueKey must not contain/i],
+    [42, /uniqueKey must be a string/i],
+    [null, /uniqueKey must be a string/i],
+  ])("rejects the uniqueKey %j", async (uniqueKey, message) => {
+    const options = { uniqueKey } as unknown as EnqueueOptions;
+
+    await expectRejected(message, "emails", {}, options);
+  });
+
+  it("accepts a uniqueKey on the limits", async () => {
+    await queue.enqueue("emails", {}, { uniqueKey: "k".repeat(255) });
+
+    expect(query).toHaveBeenCalledOnce();
+  });
+
   it.each([0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 31])(
     "rejects maxAttempts %s",
     async (maxAttempts) => {
