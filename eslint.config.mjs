@@ -21,6 +21,11 @@ export default defineConfig(
     },
   },
   {
+    // The examples are command line programs, so printing is their output
+    files: ["examples/**/*.ts"],
+    rules: { "no-console": "off" },
+  },
+  {
     // Plain JS config files are not part of the TypeScript project
     files: ["**/*.mjs", "**/*.js"],
     extends: [tseslint.configs.disableTypeChecked],
