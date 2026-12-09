@@ -1,8 +1,15 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Pool } from "pg";
 import { claim } from "./claim.js";
-import { markDead, markSucceeded } from "./finish.js";
-import { computeBackoff } from "./retry.js";
+import { TimeoutError } from "./errors.js";
+import { markDead, markRetry, markSucceeded } from "./finish.js";
+import {
+  computeBackoff,
+  decideOutcome,
+  DEFAULT_BACKOFF,
+  resolveBackoff,
+  type DecideOptions,
+} from "./retry.js";
 import type { Handler, Job, Worker, WorkerOptions } from "./types.js";
 import {
   assertFunction,
@@ -42,10 +49,13 @@ export function startWorker<P>(
     concurrency = 1,
     pollIntervalMs = DEFAULT_POLL_INTERVAL_MS,
     onError = warnAboutError,
+    timeoutMs,
   } = options;
   assertPositiveInteger("concurrency", concurrency);
   assertPositiveInteger("pollIntervalMs", pollIntervalMs);
   assertFunction("onError", onError);
+  if (timeoutMs !== undefined) assertPositiveInteger("timeoutMs", timeoutMs);
+  const retryBackoff = resolveBackoff(options.backoff);
 
   // Passes a database or network error to `onError`. Handler errors never come
   // here: `runJob` records those on the job.
@@ -64,7 +74,11 @@ export function startWorker<P>(
   function start(job: Job<P>): void {
     // `runJob` only rejects if the outcome could not be saved. The job then stays
     // `running`.
-    const run: Promise<unknown> = runJob(pool, job, handler)
+    const run: Promise<unknown> = runJob(pool, job, handler, {
+      backoff: retryBackoff,
+      random,
+      ...(timeoutMs === undefined ? {} : { timeoutMs }),
+    })
       .catch(report)
       .finally(() => running.delete(run));
     running.add(run);
@@ -125,18 +139,59 @@ export function startWorker<P>(
   };
 }
 
-/** Runs a claimed job through the handler and records the outcome. */
-export async function runJob<P>(pool: Pool, job: Job<P>, handler: Handler<P>): Promise<void> {
+/**
+ * Runs a claimed job through the handler and records the outcome. When the handler
+ * throws, `decideOutcome` chooses between a retry and giving up, and this function
+ * only carries that out.
+ */
+export async function runJob<P>(
+  pool: Pool,
+  job: Job<P>,
+  handler: Handler<P>,
+  { timeoutMs, ...retry }: Partial<DecideOptions> & { timeoutMs?: number } = {},
+): Promise<void> {
   try {
-    await handler(job);
+    await callHandler(job, handler, timeoutMs);
   } catch (error) {
-    // TEMPORARY (milestone 2): a failed job is dead at once, whatever maxAttempts
-    // says. This logic will be replaced later with retries.
-    await markDead(pool, job.id, errorMessage(error));
+    const message = errorMessage(error);
+    const outcome = decideOutcome(job, error, { backoff: DEFAULT_BACKOFF, ...retry });
+    if (outcome.kind === "retry") await markRetry(pool, job.id, message, outcome.delayMs);
+    else await markDead(pool, job.id, message);
     return;
   }
   // A database error here is not the job's fault.
   await markSucceeded(pool, job.id);
+}
+
+// Runs the handler, giving up on it after `timeoutMs`. A handler that has timed out
+// keeps running in the background, and its result is ignored.
+async function callHandler<P>(
+  job: Job<P>,
+  handler: Handler<P>,
+  timeoutMs: number | undefined,
+): Promise<void> {
+  const controller = new AbortController();
+  if (timeoutMs === undefined) {
+    await handler(job, controller.signal);
+    return;
+  }
+
+  let timer: NodeJS.Timeout | undefined;
+  const timedOut = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      const error = new TimeoutError(`Handler timed out after ${String(timeoutMs)} ms`);
+      controller.abort(error);
+      reject(error);
+    }, timeoutMs);
+  });
+  try {
+    // `race` also keeps a late rejection from the abandoned handler from going
+    // unhandled.
+    await Promise.race([Promise.resolve(handler(job, controller.signal)), timedOut]);
+  } finally {
+    // Otherwise the timer would keep the process alive until it fired.
+    clearTimeout(timer);
+  }
 }
 
 // A handler can throw anything, including values that cannot be turned into a string.

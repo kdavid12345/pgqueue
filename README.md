@@ -2,7 +2,7 @@
 
 A PostgreSQL-backed job queue built as a learning project to explore concurrency, transactional guarantees, and distributed systems patterns.
 
-This is early development: workers can process jobs, but retries are not implemented yet, so a job whose handler throws is marked dead.
+This is early development: workers process jobs and retry the ones that fail, with growing delays, before marking them dead.
 
 ## Quick start
 
@@ -101,15 +101,17 @@ console.log("Waiting for jobs. Press Ctrl+C to stop.");
 
 Run it with `node worker.mjs`. In TypeScript, name the payload type with `queue.work<Email>(...)` and `job.payload` has that type inside the handler. The type is not checked at runtime.
 
-A handler that returns marks its job succeeded. A handler that throws marks it dead and stores the error message in `last_error`. Retries are not implemented yet.
+A handler that returns marks its job succeeded. A handler that throws stores the error message in `last_error`, and the job is tried again after a delay that grows with each failure, until it has used up its `maxAttempts` (5 by default). After that the job is marked dead. Throw `NonRetryableError` from a handler to mark a job dead at once.
 
 ### Options
 
-| Option           | Default                 | Description                                                                                                                                                 |
-| ---------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `concurrency`    | `1`                     | The most jobs to run at the same time. A free slot is refilled as soon as a job ends.                                                                       |
-| `pollIntervalMs` | `1000`                  | How long an idle worker waits before looking for jobs again. A busy worker does not wait.                                                                   |
-| `onError`        | emits a Node.js warning | Called with database and network errors. The worker keeps going, waiting longer after each failed attempt. Errors thrown by a handler are not passed to it. |
+| Option           | Default                          | Description                                                                                                                                                                                                                           |
+| ---------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `concurrency`    | `1`                              | The most jobs to run at the same time. A free slot is refilled as soon as a job ends.                                                                                                                                                 |
+| `pollIntervalMs` | `1000`                           | How long an idle worker waits before looking for jobs again. A busy worker does not wait.                                                                                                                                             |
+| `backoff`        | `{ baseMs: 1000, maxMs: 60000 }` | How long a failed job waits before its next attempt: a random time up to `baseMs`, doubling with each failure, never more than `maxMs`.                                                                                               |
+| `timeoutMs`      | none                             | The longest a handler may run. After that the job fails with a `TimeoutError` and the worker's slot is free. The handler's second argument, an `AbortSignal`, is aborted, but the handler keeps running unless it watches the signal. |
+| `onError`        | emits a Node.js warning          | Called with database and network errors. The worker keeps going, waiting longer after each failed attempt. Errors thrown by a handler are not passed to it.                                                                           |
 
 ### Stopping
 
