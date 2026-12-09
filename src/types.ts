@@ -21,16 +21,23 @@ export interface Job<P = unknown> {
 }
 
 /**
- * Processes one job. Returning (or resolving) means success, and throwing
- * (or rejecting) means failure.
+ * Processes one job. Returning (or resolving) marks the job succeeded. Throwing
+ * (or rejecting) marks it dead, with the error message stored in `lastError`.
+ * Retries are not implemented yet, so a failed job is not run again.
  */
 export type Handler<P = unknown> = (job: Job<P>) => void | Promise<void>;
 
 /** Settings for a worker. */
 export interface WorkerOptions {
-  /** The most jobs to run at the same time. Defaults to 1. */
+  /**
+   * The most jobs to run at the same time. A free slot is refilled as soon as a job
+   * ends. An integer from 1. Defaults to 1.
+   */
   concurrency?: number;
-  /** How long an idle worker waits before looking for jobs again. Defaults to 1000. */
+  /**
+   * How long, in milliseconds, an idle worker waits before looking for jobs again.
+   * A busy worker does not wait. An integer from 1. Defaults to 1000.
+   */
   pollIntervalMs?: number;
   /**
    * Called with database and network errors. The worker keeps going, waiting longer

@@ -31,8 +31,10 @@ export interface Queue {
    */
   claim(name: string, options: ClaimOptions): Promise<Job[]>;
   /**
-   * Starts a worker that processes jobs from the queue called `name`.
-   * `P` is the expected payload type. It is not checked at runtime.
+   * Starts a worker that claims jobs from the queue called `name` and runs the
+   * handler on each. `P` is the expected payload type. It is not checked at runtime.
+   *
+   * Call `stop()` on the returned worker, and wait for it, before closing the pool.
    *
    * @throws `InvalidJobError` if the input is invalid.
    */
