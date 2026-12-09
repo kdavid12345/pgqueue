@@ -7,6 +7,10 @@
     "types": ["node"],
     "rootDir": ".",
     "noEmit": true,
+    // The examples import this package by name, and import each other with `.ts`
+    // extensions, which Node.js runs directly. Types come from the source.
+    "paths": { "pgqueue": ["./src/index.ts"] },
+    "rewriteRelativeImportExtensions": true,
 
     "strict": true,
     "noUncheckedIndexedAccess": true,
@@ -22,5 +26,5 @@
     "forceConsistentCasingInFileNames": true,
     "stableTypeOrdering": true
   },
-  "include": ["src", "test", "*.config.ts", "*.config.mjs"]
+  "include": ["src", "test", "examples", "*.config.ts", "*.config.mjs"]
 }
