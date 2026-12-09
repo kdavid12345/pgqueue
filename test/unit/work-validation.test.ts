@@ -41,6 +41,10 @@ describe("work input validation", () => {
     expectRejected(/onError must be a function/i, "emails", handler, { onError: value });
   });
 
+  it.each([0, -1, 1.5, Number.NaN, 2 ** 31, "100", null])("rejects timeoutMs %j", (value) => {
+    expectRejected(/timeoutMs must be an integer/i, "emails", handler, { timeoutMs: value });
+  });
+
   it.each([null, 5, "fast"])("rejects backoff %j", (value) => {
     expectRejected(/backoff must be an object/i, "emails", handler, { backoff: value });
   });

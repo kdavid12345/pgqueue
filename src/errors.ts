@@ -4,6 +4,14 @@ export class InvalidJobError extends Error {
 }
 
 /**
+ * The error a job fails with when its handler does not finish within the worker's
+ * `timeoutMs`. It follows the normal retry rules.
+ */
+export class TimeoutError extends Error {
+  override readonly name = "TimeoutError";
+}
+
+/**
  * Throw this from a handler to say that trying again will not help: the job is marked
  * dead at once, whatever its `maxAttempts` is.
  *

@@ -90,6 +90,7 @@ describe("runJob", () => {
 
     expect(handler).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ id: job.id, attempts: 1, payload: { to: "a@example.com" } }),
+      expect.any(AbortSignal),
     );
   });
 

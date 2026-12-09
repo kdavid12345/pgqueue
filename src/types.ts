@@ -24,9 +24,14 @@ export interface Job<P = unknown> {
  * Processes one job. Returning (or resolving) marks the job succeeded. Throwing
  * (or rejecting) stores the error message in `lastError`, then either schedules a
  * retry with growing delays, or, once `maxAttempts` attempts have failed, marks the
- * job dead.
+ * job dead. Throw `NonRetryableError` to skip the retries.
+ *
+ * With the worker's `timeoutMs` set, `signal` is aborted when the handler runs too
+ * long, and the job fails with a `TimeoutError`. JavaScript cannot kill a running
+ * function, so the handler keeps running unless it watches `signal` and stops itself.
+ * Meanwhile the job may be tried again, so two runs can overlap.
  */
-export type Handler<P = unknown> = (job: Job<P>) => void | Promise<void>;
+export type Handler<P = unknown> = (job: Job<P>, signal: AbortSignal) => void | Promise<void>;
 
 /**
  * How long a failed job waits before it is tried again. The wait before the next
@@ -60,6 +65,14 @@ export interface WorkerOptions {
    * default.
    */
   backoff?: BackoffOptions;
+  /**
+   * The longest a handler may run, in milliseconds, an integer from 1. When it takes
+   * longer, the job fails with a `TimeoutError`, follows the retry rules, and the
+   * worker's slot is free again. Without it, handlers can run for ever, and so can
+   * `stop()` wait for ever. The handler's `signal` is aborted, but see `Handler` for
+   * why that does not stop it by itself.
+   */
+  timeoutMs?: number;
   /**
    * Called with database and network errors. The worker keeps going, waiting longer
    * after each failed claim. Errors thrown by a handler are not passed here: they are
