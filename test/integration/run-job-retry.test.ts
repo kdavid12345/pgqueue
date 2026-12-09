@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { createQueue, type Job, type Queue } from "../../src/index.js";
+import { createQueue, NonRetryableError, type Job, type Queue } from "../../src/index.js";
 import { toJob, type JobRow } from "../../src/mapper.js";
 import { runJob } from "../../src/worker.js";
 import { createTestDatabase, type TestDatabase } from "../support/db.js";
@@ -94,6 +94,33 @@ describe("runJob retries", () => {
       // Make the job ready now, so the next loop can claim it without waiting.
       await db.pool.query("UPDATE pgqueue.jobs SET run_at = now() WHERE id = $1", [id]);
     }
+  });
+
+  it("makes the job dead at the first failure after a NonRetryableError, whatever maxAttempts is", async () => {
+    const id = await queue.enqueue("emails", {}, { maxAttempts: 5 });
+
+    await runJob(
+      db.pool,
+      await claimNext(),
+      () => {
+        throw new NonRetryableError(new TypeError("payload.to is missing"));
+      },
+      retry,
+    );
+
+    expect(await findJob(id)).toMatchObject({
+      status: "dead",
+      attempts: 1,
+      lastError: "payload.to is missing",
+    });
+  });
+
+  it("still retries after an ordinary error", async () => {
+    const id = await queue.enqueue("emails", {}, { maxAttempts: 5 });
+
+    await runJob(db.pool, await claimNext(), failWith("timeout"), retry);
+
+    expect(await findJob(id)).toMatchObject({ status: "pending", attempts: 1 });
   });
 
   it("ends succeeded, with attempts equal to the number of tries", async () => {

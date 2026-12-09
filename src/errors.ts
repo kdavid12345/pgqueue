@@ -2,3 +2,28 @@
 export class InvalidJobError extends Error {
   override readonly name = "InvalidJobError";
 }
+
+/**
+ * Throw this from a handler to say that trying again will not help: the job is marked
+ * dead at once, whatever its `maxAttempts` is.
+ *
+ * Use it when the job itself is the problem, such as a payload that is invalid or a
+ * record that does not exist. Do not use it when the cause may pass, such as a network
+ * timeout or a service that is down. Those are worth retrying.
+ *
+ * Pass a message, or an `Error` to wrap. A wrapped error becomes the `cause`, and its
+ * message is the one stored on the job.
+ */
+export class NonRetryableError extends Error {
+  override readonly name = "NonRetryableError";
+
+  constructor(messageOrError: string | Error, options?: ErrorOptions) {
+    if (typeof messageOrError === "string") {
+      super(messageOrError, options);
+    } else if (messageOrError instanceof Error) {
+      super(messageOrError.message, { cause: messageOrError });
+    } else {
+      throw new TypeError("NonRetryableError needs a message or an Error");
+    }
+  }
+}

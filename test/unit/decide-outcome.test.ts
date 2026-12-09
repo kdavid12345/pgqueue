@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { NonRetryableError } from "../../src/index.js";
 import { computeBackoff, decideOutcome } from "../../src/retry.js";
 
 describe("decideOutcome", () => {
@@ -39,6 +40,30 @@ describe("decideOutcome", () => {
     const longest = () => 0.999999;
 
     expect(decide(50, 100, longest)).toEqual({ kind: "retry", delayMs: 29_999 });
+  });
+
+  describe("for an error that should not retry", () => {
+    class InvalidPayloadError extends NonRetryableError {}
+
+    it.each<[string, Error]>([
+      ["a NonRetryableError", new NonRetryableError("bad payload")],
+      ["a subclass of it", new InvalidPayloadError("bad payload")],
+    ])("gives up at the first failure for %s, whatever maxAttempts is", (_label, thrown) => {
+      const outcome = decideOutcome({ attempts: 1, maxAttempts: 5 }, thrown, { backoff, random });
+
+      expect(outcome).toEqual({ kind: "dead" });
+    });
+
+    it.each([
+      ["an ordinary Error", new Error("boom")],
+      ["a TypeError", new TypeError("boom")],
+      ["a string", "boom"],
+      ["undefined", undefined],
+    ])("still retries after %s", (_label, thrown) => {
+      const outcome = decideOutcome({ attempts: 1, maxAttempts: 5 }, thrown, { backoff, random });
+
+      expect(outcome.kind).toBe("retry");
+    });
   });
 
   it("does not draw a random number when giving up", () => {

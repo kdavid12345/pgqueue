@@ -1,4 +1,4 @@
-import { InvalidJobError } from "./errors.js";
+import { InvalidJobError, NonRetryableError } from "./errors.js";
 import type { BackoffOptions, Job } from "./types.js";
 import { assertPositiveInteger } from "./validate.js";
 
@@ -61,6 +61,7 @@ export function decideOutcome(
   error: unknown,
   { backoff, random }: DecideOptions,
 ): Outcome {
+  if (error instanceof NonRetryableError) return { kind: "dead" };
   if (job.attempts >= job.maxAttempts) return { kind: "dead" };
   return { kind: "retry", delayMs: computeBackoff(job.attempts, backoff, random) };
 }
