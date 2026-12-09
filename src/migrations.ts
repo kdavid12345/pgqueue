@@ -29,4 +29,14 @@ export const migrations: readonly Migration[] = [
         ON pgqueue.jobs (locked_until) WHERE status = 'running';
     `,
   },
+  {
+    version: "002_add_unique_key",
+    sql: `
+      ALTER TABLE pgqueue.jobs ADD COLUMN unique_key text;
+
+      CREATE UNIQUE INDEX jobs_unique_key_idx
+        ON pgqueue.jobs (queue, unique_key)
+        WHERE unique_key IS NOT NULL AND status IN ('pending', 'running');
+    `,
+  },
 ];
