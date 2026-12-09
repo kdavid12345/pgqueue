@@ -28,6 +28,19 @@ export interface Job<P = unknown> {
  */
 export type Handler<P = unknown> = (job: Job<P>) => void | Promise<void>;
 
+/**
+ * How long a failed job waits before it is tried again. The wait before the next
+ * attempt is a random time up to `baseMs`, doubling with each failure and never more
+ * than `maxMs`. Spreading the waits randomly keeps many failing jobs from retrying
+ * at the same moment.
+ */
+export interface BackoffOptions {
+  /** The longest wait after the first failure, in milliseconds. Defaults to 1000. */
+  baseMs?: number;
+  /** The longest wait after any failure, in milliseconds. Defaults to 60000. */
+  maxMs?: number;
+}
+
 /** Settings for a worker. */
 export interface WorkerOptions {
   /**
@@ -40,6 +53,13 @@ export interface WorkerOptions {
    * A busy worker does not wait. An integer from 1. Defaults to 1000.
    */
   pollIntervalMs?: number;
+  /**
+   * How long a failed job waits before its next attempt. Both values are integers of
+   * at least 1, and `maxMs` must not be smaller than `baseMs`. Whatever is left out
+   * keeps its default, so setting only one of them can conflict with the other's
+   * default.
+   */
+  backoff?: BackoffOptions;
   /**
    * Called with database and network errors. The worker keeps going, waiting longer
    * after each failed claim. Errors thrown by a handler are not passed here: they are

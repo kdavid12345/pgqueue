@@ -2,7 +2,13 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { Pool } from "pg";
 import { claim } from "./claim.js";
 import { markDead, markRetry, markSucceeded } from "./finish.js";
-import { computeBackoff, decideOutcome, DEFAULT_BACKOFF, type DecideOptions } from "./retry.js";
+import {
+  computeBackoff,
+  decideOutcome,
+  DEFAULT_BACKOFF,
+  resolveBackoff,
+  type DecideOptions,
+} from "./retry.js";
 import type { Handler, Job, Worker, WorkerOptions } from "./types.js";
 import {
   assertFunction,
@@ -46,6 +52,7 @@ export function startWorker<P>(
   assertPositiveInteger("concurrency", concurrency);
   assertPositiveInteger("pollIntervalMs", pollIntervalMs);
   assertFunction("onError", onError);
+  const retryBackoff = resolveBackoff(options.backoff);
 
   // Passes a database or network error to `onError`. Handler errors never come
   // here: `runJob` records those on the job.
@@ -64,7 +71,7 @@ export function startWorker<P>(
   function start(job: Job<P>): void {
     // `runJob` only rejects if the outcome could not be saved. The job then stays
     // `running`.
-    const run: Promise<unknown> = runJob(pool, job, handler, { backoff: DEFAULT_BACKOFF, random })
+    const run: Promise<unknown> = runJob(pool, job, handler, { backoff: retryBackoff, random })
       .catch(report)
       .finally(() => running.delete(run));
     running.add(run);
