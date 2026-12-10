@@ -69,3 +69,23 @@ export async function markRetry(
   );
   return rows.length > 0;
 }
+
+/**
+ * Moves the lease of a running job to `leaseMs` from now. Returns `false`, changing
+ * nothing, if the job is not running its attempt number `attempt`.
+ */
+export async function extendLease(
+  pool: Pool,
+  id: string,
+  attempt: number,
+  leaseMs: number,
+): Promise<boolean> {
+  const { rows } = await pool.query(
+    `UPDATE pgqueue.jobs
+     SET locked_until = now() + make_interval(secs => $3::double precision / 1000.0)
+     WHERE id = $1 AND status = 'running' AND attempts = $2
+     RETURNING id`,
+    [id, attempt, leaseMs],
+  );
+  return rows.length > 0;
+}

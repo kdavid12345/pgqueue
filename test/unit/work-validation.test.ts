@@ -51,6 +51,10 @@ describe("work input validation", () => {
     });
   });
 
+  it.each([0, -1, 1.5, Number.NaN, 2 ** 31, "100", null])("rejects leaseMs %j", (value) => {
+    expectRejected(/leaseMs must be an integer/i, "emails", handler, { leaseMs: value });
+  });
+
   it.each([null, 5, "fast"])("rejects backoff %j", (value) => {
     expectRejected(/backoff must be an object/i, "emails", handler, { backoff: value });
   });

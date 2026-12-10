@@ -111,6 +111,7 @@ A handler that returns marks its job succeeded. A handler that throws stores the
 | `pollIntervalMs`  | `1000`                           | How long an idle worker waits before looking for jobs again. A busy worker does not wait.                                                                                                                                             |
 | `backoff`         | `{ baseMs: 1000, maxMs: 60000 }` | How long a failed job waits before its next attempt: a random time up to `baseMs`, doubling with each failure, never more than `maxMs`.                                                                                               |
 | `timeoutMs`       | none                             | The longest a handler may run. After that the job fails with a `TimeoutError` and the worker's slot is free. The handler's second argument, an `AbortSignal`, is aborted, but the handler keeps running unless it watches the signal. |
+| `leaseMs`         | `30000`                          | How long a job stays locked without a heartbeat. The worker extends it while the handler runs, so jobs may run longer than this.                                                                                                      |
 | `sweepIntervalMs` | `10000`                          | How often the worker recovers jobs whose worker died.                                                                                                                                                                                 |
 | `onError`         | emits a Node.js warning          | Called with database and network errors. The worker keeps going, waiting longer after each failed attempt. Errors thrown by a handler are not passed to it.                                                                           |
 
@@ -186,7 +187,7 @@ The two lines above are idempotent. These are not: `UPDATE accounts SET balance 
 
 A few more things to know:
 
-- If a worker crashes, its job is recovered once its 30-second lease expires: running workers check for this every `sweepIntervalMs`, and `queue.sweep()` does it on demand. The lost run counts as an attempt. The lease is not extended yet, so a job that runs for more than 30 seconds can be recovered, and run again, while it is still running.
+- If a worker crashes, its job is recovered once its lease (`leaseMs`) expires: running workers check for this every `sweepIntervalMs`, and `queue.sweep()` does it on demand. The lost run counts as an attempt. A healthy worker keeps extending the lease, so long jobs are not mistaken for crashed ones. If a worker does lose a lease, for example after a long database outage, the handler's signal is aborted and that run's result is not recorded.
 - `uniqueKey` prevents duplicate _jobs_. It does not make a job run only once.
 - Failures are recorded in `last_error` only. Earlier errors of a job are overwritten by later ones.
 
