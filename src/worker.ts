@@ -10,6 +10,7 @@ import {
   resolveBackoff,
   type DecideOptions,
 } from "./retry.js";
+import { sweep } from "./sweeper.js";
 import type { Handler, Job, Worker, WorkerOptions } from "./types.js";
 import {
   assertFunction,
@@ -19,6 +20,7 @@ import {
 } from "./validate.js";
 
 export const DEFAULT_POLL_INTERVAL_MS = 1_000;
+export const DEFAULT_SWEEP_INTERVAL_MS = 10_000;
 const LEASE_MS = 30_000;
 const MAX_ERROR_DELAY_MS = 30_000;
 
@@ -34,7 +36,10 @@ const warnAboutError: NonNullable<WorkerOptions["onError"]> = (error) => {
   process.emitWarning(`pgqueue worker error: ${errorMessage(error)}`);
 };
 
-/** Starts a loop that claims jobs from one queue and runs up to `concurrency` at once. */
+/**
+ * Starts a loop that claims jobs from one queue and runs up to `concurrency` at once,
+ * and a second loop that recovers expired jobs.
+ */
 export function startWorker<P>(
   pool: Pool,
   name: string,
@@ -48,11 +53,13 @@ export function startWorker<P>(
   const {
     concurrency = 1,
     pollIntervalMs = DEFAULT_POLL_INTERVAL_MS,
+    sweepIntervalMs = DEFAULT_SWEEP_INTERVAL_MS,
     onError = warnAboutError,
     timeoutMs,
   } = options;
   assertPositiveInteger("concurrency", concurrency);
   assertPositiveInteger("pollIntervalMs", pollIntervalMs);
+  assertPositiveInteger("sweepIntervalMs", sweepIntervalMs);
   assertFunction("onError", onError);
   if (timeoutMs !== undefined) assertPositiveInteger("timeoutMs", timeoutMs);
   const retryBackoff = resolveBackoff(options.backoff);
@@ -127,13 +134,30 @@ export function startWorker<P>(
     await Promise.all(running);
   }
 
-  // The loop starts after `work()` returns, so an immediate `stop()` claims nothing.
-  const finished = Promise.resolve().then(loop);
+  const sweeperTimer = new AbortController();
+
+  // A loop rather than `setInterval`, so a slow sweep never overlaps the next one.
+  async function sweepLoop(): Promise<void> {
+    while (!stopping) {
+      try {
+        await sleep(sweepIntervalMs, undefined, { signal: sweeperTimer.signal });
+      } catch {
+        return; // Aborted by `stop()`.
+      }
+      await sweep(pool).catch(report);
+    }
+  }
+
+  // The loops start after `work()` returns, so an immediate `stop()` claims nothing.
+  const finished = Promise.resolve().then(async () => {
+    await Promise.all([loop(), sweepLoop()]);
+  });
 
   return {
     stop() {
       stopping = true;
       wake();
+      sweeperTimer.abort();
       return finished;
     },
   };

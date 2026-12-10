@@ -1,6 +1,8 @@
 import type { Pool } from "pg";
 import { assertOptions, assertPositiveInteger } from "./validate.js";
 
+const SWEEP_BATCH_SIZE = 100;
+
 export const RECOVER_EXPIRED_SQL = `
   WITH expired AS MATERIALIZED (
     SELECT id FROM pgqueue.jobs
@@ -30,4 +32,15 @@ export async function recoverExpired(pool: Pool, options: { limit: number }): Pr
 
   const { rows } = await pool.query(RECOVER_EXPIRED_SQL, [limit]);
   return rows.length;
+}
+
+/** Recovers every expired job, one batch at a time. Returns how many there were. */
+export async function sweep(pool: Pool): Promise<number> {
+  let total = 0;
+  let recovered: number;
+  do {
+    recovered = await recoverExpired(pool, { limit: SWEEP_BATCH_SIZE });
+    total += recovered;
+  } while (recovered === SWEEP_BATCH_SIZE);
+  return total;
 }

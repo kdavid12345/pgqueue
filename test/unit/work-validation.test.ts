@@ -45,6 +45,12 @@ describe("work input validation", () => {
     expectRejected(/timeoutMs must be an integer/i, "emails", handler, { timeoutMs: value });
   });
 
+  it.each([0, -1, 1.5, Number.NaN, 2 ** 31, "100", null])("rejects sweepIntervalMs %j", (value) => {
+    expectRejected(/sweepIntervalMs must be an integer/i, "emails", handler, {
+      sweepIntervalMs: value,
+    });
+  });
+
   it.each([null, 5, "fast"])("rejects backoff %j", (value) => {
     expectRejected(/backoff must be an object/i, "emails", handler, { backoff: value });
   });

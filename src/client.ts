@@ -2,6 +2,7 @@ import type { Pool } from "pg";
 import { claim } from "./claim.js";
 import { enqueue } from "./enqueue.js";
 import { migrate } from "./migrate.js";
+import { sweep } from "./sweeper.js";
 import type { ClaimOptions, EnqueueOptions, Handler, Job, Worker, WorkerOptions } from "./types.js";
 import { startWorker } from "./worker.js";
 
@@ -39,6 +40,13 @@ export interface Queue {
    * @throws `InvalidJobError` if the input is invalid.
    */
   work<P = unknown>(name: string, handler: Handler<P>, options?: WorkerOptions): Worker;
+  /**
+   * Recovers jobs, in every queue, whose lease has expired because their worker died:
+   * each goes back to pending, or is marked dead if it has no attempts left. Returns
+   * how many there were. Workers already do this on their own, so call it only if you
+   * want recovery while no worker is running, or on your own schedule.
+   */
+  sweep(): Promise<number>;
 }
 
 function assertPool(options: unknown): void {
@@ -63,5 +71,6 @@ export function createQueue(options: QueueOptions): Queue {
     enqueue: (name, payload, options) => enqueue(pool, name, payload, options),
     claim: (name, options) => claim(pool, name, options),
     work: (name, handler, options) => startWorker(pool, name, handler, options),
+    sweep: () => sweep(pool),
   };
 }
