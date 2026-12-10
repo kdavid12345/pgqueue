@@ -20,6 +20,14 @@ export class LeaseLostError extends Error {
 }
 
 /**
+ * The reason a handler's `signal` is aborted when `stop()` has waited as long as it
+ * will. The job is released for another worker, without using up an attempt.
+ */
+export class ShutdownError extends Error {
+  override readonly name = "ShutdownError";
+}
+
+/**
  * Throw this from a handler to say that trying again will not help: the job is marked
  * dead at once, whatever its `maxAttempts` is.
  *
