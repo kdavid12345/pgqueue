@@ -2,16 +2,17 @@ import type { Pool } from "pg";
 
 export const MAX_ERROR_LENGTH = 2_000;
 
-/** Marks a running job as succeeded. Returns `false` if the job is not running. */
-export async function markSucceeded(pool: Pool, id: string): Promise<boolean> {
-  // `status = 'running'` makes this safe against stale workers: a job that has
-  // already been finished is left as it is.
+/**
+ * Marks a running job as succeeded. Returns `false`, changing nothing, if the job is
+ * not running its attempt number `attempt`.
+ */
+export async function markSucceeded(pool: Pool, id: string, attempt: number): Promise<boolean> {
   const { rows } = await pool.query(
     `UPDATE pgqueue.jobs
      SET status = 'succeeded', finished_at = now(), locked_until = NULL
-     WHERE id = $1 AND status = 'running'
+     WHERE id = $1 AND status = 'running' AND attempts = $2
      RETURNING id`,
-    [id],
+    [id, attempt],
   );
   return rows.length > 0;
 }
@@ -22,26 +23,35 @@ function storableError(errorMessage: string): string {
   return errorMessage.replaceAll("\0", "\uFFFD").slice(0, MAX_ERROR_LENGTH);
 }
 
-/** Marks a running job as dead and stores why. Returns `false` if the job is not running. */
-export async function markDead(pool: Pool, id: string, errorMessage: string): Promise<boolean> {
+/**
+ * Marks a running job as dead and stores why. Returns `false`, changing nothing, if
+ * the job is not running its attempt number `attempt`.
+ */
+export async function markDead(
+  pool: Pool,
+  id: string,
+  attempt: number,
+  errorMessage: string,
+): Promise<boolean> {
   const { rows } = await pool.query(
     `UPDATE pgqueue.jobs
      SET status = 'dead', last_error = $2, finished_at = now(), locked_until = NULL
-     WHERE id = $1 AND status = 'running'
+     WHERE id = $1 AND status = 'running' AND attempts = $3
      RETURNING id`,
-    [id, storableError(errorMessage)],
+    [id, storableError(errorMessage), attempt],
   );
   return rows.length > 0;
 }
 
 /**
  * Puts a running job back to pending, to run again after `delayMs`, and stores why.
- * Returns `false` if the job is not running. `attempts` is left as it is: `claim`
- * counts the next attempt.
+ * Returns `false`, changing nothing, if the job is not running its attempt number
+ * `attempt`. `attempts` is left as it is: `claim` counts the next attempt.
  */
 export async function markRetry(
   pool: Pool,
   id: string,
+  attempt: number,
   errorMessage: string,
   delayMs: number,
 ): Promise<boolean> {
@@ -53,9 +63,9 @@ export async function markRetry(
          run_at = now() + make_interval(secs => $3::double precision / 1000.0),
          last_error = $2,
          locked_until = NULL
-     WHERE id = $1 AND status = 'running'
+     WHERE id = $1 AND status = 'running' AND attempts = $4
      RETURNING id`,
-    [id, storableError(errorMessage), delayMs],
+    [id, storableError(errorMessage), delayMs, attempt],
   );
   return rows.length > 0;
 }

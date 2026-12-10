@@ -110,7 +110,7 @@ describe("runJob", () => {
     const job = await claimOne();
     await runJob(db.pool, job, () => undefined);
 
-    expect(await markDead(db.pool, job.id, "too late")).toBe(false);
+    expect(await markDead(db.pool, job.id, job.attempts, "too late")).toBe(false);
     expect(await findJob(job.id)).toMatchObject({ status: "succeeded", lastError: null });
   });
 });

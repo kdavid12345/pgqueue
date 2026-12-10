@@ -155,12 +155,13 @@ export async function runJob<P>(
   } catch (error) {
     const message = errorMessage(error);
     const outcome = decideOutcome(job, error, { backoff: DEFAULT_BACKOFF, ...retry });
-    if (outcome.kind === "retry") await markRetry(pool, job.id, message, outcome.delayMs);
-    else await markDead(pool, job.id, message);
+    if (outcome.kind === "retry")
+      await markRetry(pool, job.id, job.attempts, message, outcome.delayMs);
+    else await markDead(pool, job.id, job.attempts, message);
     return;
   }
   // A database error here is not the job's fault.
-  await markSucceeded(pool, job.id);
+  await markSucceeded(pool, job.id, job.attempts);
 }
 
 // Runs the handler, giving up on it after `timeoutMs`. A handler that has timed out
