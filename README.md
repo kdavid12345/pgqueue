@@ -2,7 +2,7 @@
 
 A PostgreSQL-backed job queue built as a learning project to explore concurrency, transactional guarantees, and distributed systems patterns.
 
-This is early development: workers process jobs and retry the ones that fail, with growing delays, before marking them dead.
+This is early development: workers process jobs, retry the ones that fail, and recover the ones left behind by a worker that crashed.
 
 ## Quick start
 
@@ -121,6 +121,16 @@ A handler that returns marks its job succeeded. A handler that throws stores the
 
 It does not wait for ever. A job still running after the deadline, 30 seconds unless you pass `worker.stop({ timeoutMs })`, has its signal aborted with a `ShutdownError` and goes back to `pending` without using up an attempt, so another worker can take it over. If your platform kills processes after its own grace period, set `timeoutMs` below that.
 
+### Other examples
+
+The `examples/` folder has a producer and a worker you can run in two terminals. Build once, then start each in its own terminal:
+
+```sh
+pnpm build
+pnpm example:worker
+pnpm example:producer
+```
+
 ## Retries and dead jobs
 
 When a handler throws (or rejects, or times out), the error message is stored in `last_error` and one of two things happens:
@@ -189,16 +199,21 @@ The two lines above are idempotent. These are not: `UPDATE accounts SET balance 
 
 A few more things to know:
 
-- If a worker crashes, its job is recovered once its lease (`leaseMs`) expires: running workers check for this every `sweepIntervalMs`, and `queue.sweep()` does it on demand. The lost run counts as an attempt. A healthy worker keeps extending the lease, so long jobs are not mistaken for crashed ones. If a worker does lose a lease, for example after a long database outage, the handler's signal is aborted and that run's result is not recorded.
+- A crashed worker's job is run again. See [How reliability works](#how-reliability-works).
 - `uniqueKey` prevents duplicate _jobs_. It does not make a job run only once.
 - Failures are recorded in `last_error` only. Earlier errors of a job are overwritten by later ones.
 
-### Other examples
+## How reliability works
 
-The `examples/` folder has a producer and a worker you can run in two terminals. Build once, then start each in its own terminal:
+**What happens if my worker crashes?** The job it was running is not lost: another worker runs it again. While a worker runs a job it holds a _lease_ on it, a lock with an expiry time, and keeps pushing that time forward. A crashed worker stops doing so, the lease expires (after 30 seconds by default), and the next check by any running worker (every 10 seconds) puts the job back in the queue. The lost run counts as an attempt, so a job that crashes its worker every time ends up `dead` instead of looping for ever.
 
-```sh
-pnpm build
-pnpm example:worker
-pnpm example:producer
-```
+Four mechanisms make this work:
+
+- **Leases.** Claiming a job marks it `running` and sets `locked_until`, `leaseMs` from now. A `running` job whose `locked_until` has passed is considered abandoned.
+- **Heartbeats.** While the handler runs, the worker extends the lease every third of `leaseMs`, so a job can run much longer than its lease. If the worker finds that the job is no longer its own, it aborts the handler's signal with a `LeaseLostError`.
+- **The sweeper.** Every `sweepIntervalMs`, each worker looks for expired leases, in every queue, and moves those jobs back to `pending`, or to `dead` if they have no attempts left. Several workers can do this at once. If no worker is running, call `queue.sweep()`.
+- **Fencing.** A worker that was only cut off or frozen, not dead, may come back after its job has been given to someone else. Each claim has its own attempt number, and a result is saved only if the number still matches, so the old run cannot overwrite the new one.
+
+Fencing protects the queue's records, not the outside world: the old run may already have sent that email. This is why [handlers must be idempotent](#delivery-guarantees).
+
+A shorter `leaseMs` gets a crashed worker's jobs running again sooner. If it is too short, a slow database, or a handler that blocks the event loop with long synchronous work, can cost a healthy worker its lease.

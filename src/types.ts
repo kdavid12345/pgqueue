@@ -73,7 +73,8 @@ export interface WorkerOptions {
   /**
    * How often, in milliseconds, the worker looks for jobs whose lease has expired
    * because their worker died, in every queue, and recovers them. Several workers
-   * doing this at once is safe. An integer from 1. Defaults to 10000.
+   * doing this at once is safe. A crashed worker's job is therefore recovered within
+   * about `leaseMs` plus this interval. An integer from 1. Defaults to 10000.
    */
   sweepIntervalMs?: number;
   /**
@@ -95,8 +96,8 @@ export interface WorkerOptions {
    * The longest a handler may run, in milliseconds, an integer from 1. When it takes
    * longer, the job fails with a `TimeoutError`, follows the retry rules, and the
    * worker's slot is free again. Without it, a handler can run for ever, though
-   * `stop()` still gives up on it at its deadline. The handler's `signal` is aborted, but see `Handler` for
-   * why that does not stop it by itself.
+   * `stop()` still gives up on it at its deadline. The handler's `signal` is aborted,
+   * but see `Handler` for why that does not stop it by itself.
    */
   timeoutMs?: number;
   /**
