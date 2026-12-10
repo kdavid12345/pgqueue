@@ -11,7 +11,7 @@ export interface TestDatabase {
   drop(): Promise<void>;
 }
 
-export async function createTestDatabase(): Promise<TestDatabase> {
+export async function createTestDatabase(poolConfig: pg.PoolConfig = {}): Promise<TestDatabase> {
   const baseUrl = inject("databaseUrl");
 
   const name = `test_${randomUUID().replaceAll("-", "")}`;
@@ -23,7 +23,7 @@ export async function createTestDatabase(): Promise<TestDatabase> {
 
   const url = new URL(baseUrl);
   url.pathname = `/${name}`;
-  const pool = new Pool({ connectionString: url.toString() });
+  const pool = new Pool({ ...poolConfig, connectionString: url.toString() });
 
   // `pool.end()` resolves before its connections have finished closing. Dropping the
   // database then terminates them, and `pg` reports that as an uncaught error.
