@@ -119,6 +119,8 @@ A handler that returns marks its job succeeded. A handler that throws stores the
 
 `worker.stop()` takes no new jobs, waits for the running ones to finish, and returns the same promise if called again. Wait for it before closing the pool.
 
+It does not wait for ever. A job still running after the deadline, 30 seconds unless you pass `worker.stop({ timeoutMs })`, has its signal aborted with a `ShutdownError` and goes back to `pending` without using up an attempt, so another worker can take it over. If your platform kills processes after its own grace period, set `timeoutMs` below that.
+
 ## Retries and dead jobs
 
 When a handler throws (or rejects, or times out), the error message is stored in `last_error` and one of two things happens:

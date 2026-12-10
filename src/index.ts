@@ -1,5 +1,11 @@
 export { createQueue, type Queue, type QueueOptions } from "./client.js";
-export { InvalidJobError, LeaseLostError, NonRetryableError, TimeoutError } from "./errors.js";
+export {
+  InvalidJobError,
+  LeaseLostError,
+  NonRetryableError,
+  ShutdownError,
+  TimeoutError,
+} from "./errors.js";
 export type {
   BackoffOptions,
   ClaimOptions,
@@ -8,6 +14,7 @@ export type {
   Job,
   JobStatus,
   Queryable,
+  StopOptions,
   Worker,
   WorkerOptions,
 } from "./types.js";

@@ -1,8 +1,9 @@
+import { setMaxListeners } from "node:events";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Pool } from "pg";
 import { claim } from "./claim.js";
-import { LeaseLostError, TimeoutError } from "./errors.js";
-import { markDead, markRetry, markSucceeded } from "./finish.js";
+import { LeaseLostError, ShutdownError, TimeoutError } from "./errors.js";
+import { markDead, markRetry, markSucceeded, release } from "./finish.js";
 import { startHeartbeat } from "./heartbeat.js";
 import {
   computeBackoff,
@@ -23,6 +24,7 @@ import {
 export const DEFAULT_POLL_INTERVAL_MS = 1_000;
 export const DEFAULT_SWEEP_INTERVAL_MS = 10_000;
 export const DEFAULT_LEASE_MS = 30_000;
+export const DEFAULT_STOP_TIMEOUT_MS = 30_000;
 const MAX_ERROR_DELAY_MS = 30_000;
 
 // Not part of the public API. Tests use it to make the backoff predictable.
@@ -80,6 +82,11 @@ export function startWorker<P>(
   let stopping = false;
   // The jobs in flight. Each removes itself when it ends, which frees its slot.
   const running = new Set<Promise<unknown>>();
+  // Aborted when `stop()` runs out of time. Every running job listens to it, so the
+  // usual limit on listeners does not apply.
+  const shutdown = new AbortController();
+  setMaxListeners(0, shutdown.signal);
+  let stopDeadline: NodeJS.Timeout | undefined;
 
   function start(job: Job<P>): void {
     // `runJob` only rejects if the outcome could not be saved. The job then stays
@@ -89,6 +96,7 @@ export function startWorker<P>(
       random,
       leaseMs,
       onError: report,
+      shutdownSignal: shutdown.signal,
       ...(timeoutMs === undefined ? {} : { timeoutMs }),
     })
       .catch(report)
@@ -154,15 +162,29 @@ export function startWorker<P>(
   }
 
   // The loops start after `work()` returns, so an immediate `stop()` claims nothing.
-  const finished = Promise.resolve().then(async () => {
-    await Promise.all([loop(), sweepLoop()]);
-  });
+  const finished = Promise.resolve()
+    .then(async () => {
+      await Promise.all([loop(), sweepLoop()]);
+    })
+    .finally(() => {
+      clearTimeout(stopDeadline);
+    });
 
   return {
-    stop() {
-      stopping = true;
-      wake();
-      sweeperTimer.abort();
+    stop(options = {}) {
+      assertOptions(options);
+      const { timeoutMs: deadlineMs = DEFAULT_STOP_TIMEOUT_MS } = options;
+      assertPositiveInteger("timeoutMs", deadlineMs);
+
+      // Only the first call sets the deadline.
+      if (!stopping) {
+        stopping = true;
+        wake();
+        sweeperTimer.abort();
+        stopDeadline = setTimeout(() => {
+          shutdown.abort(new ShutdownError("The worker is shutting down"));
+        }, deadlineMs);
+      }
       return finished;
     },
   };
@@ -174,6 +196,8 @@ interface RunOptions extends Partial<DecideOptions> {
   leaseMs?: number;
   /** Called when a heartbeat fails. */
   onError?: (error: unknown) => void;
+  /** Aborted when the job must be given up because the worker is shutting down. */
+  shutdownSignal?: AbortSignal;
 }
 
 /**
@@ -183,14 +207,25 @@ interface RunOptions extends Partial<DecideOptions> {
  *
  * The lease is extended while the handler runs. If it turns out to be lost, the
  * handler's signal is aborted and nothing is recorded: the job is no longer ours.
+ * If `shutdownSignal` is aborted first, the job is released.
  */
 export async function runJob<P>(
   pool: Pool,
   job: Job<P>,
   handler: Handler<P>,
-  { timeoutMs, leaseMs, onError = () => undefined, ...retry }: RunOptions = {},
+  { timeoutMs, leaseMs, onError = () => undefined, shutdownSignal, ...retry }: RunOptions = {},
 ): Promise<void> {
+  // A claim can return after the deadline. The handler is then never started.
+  if (shutdownSignal?.aborted) {
+    await release(pool, job.id, job.attempts);
+    return;
+  }
+
   const controller = new AbortController();
+  const shutDown = () => {
+    controller.abort(shutdownSignal?.reason);
+  };
+  shutdownSignal?.addEventListener("abort", shutDown);
   const stopHeartbeat =
     leaseMs === undefined
       ? undefined
@@ -207,9 +242,15 @@ export async function runJob<P>(
   } catch (error) {
     failure = { error };
   } finally {
+    // Once the handler is done, a shutdown must not undo its result.
+    shutdownSignal?.removeEventListener("abort", shutDown);
     await stopHeartbeat?.();
   }
   if (controller.signal.reason instanceof LeaseLostError) return;
+  if (controller.signal.reason instanceof ShutdownError) {
+    await release(pool, job.id, job.attempts);
+    return;
+  }
 
   // A database error from here on is not the job's fault.
   if (!failure) {
@@ -226,7 +267,7 @@ export async function runJob<P>(
 }
 
 // Runs the handler, giving up on it when `controller` is aborted, which happens here
-// after `timeoutMs`, or in `runJob` when the lease is lost. An abandoned handler
+// after `timeoutMs`, or in `runJob` on a lost lease or a shutdown. An abandoned handler
 // keeps running in the background, and its result is ignored.
 async function callHandler<P>(
   job: Job<P>,

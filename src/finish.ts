@@ -89,3 +89,22 @@ export async function extendLease(
   );
   return rows.length > 0;
 }
+
+/**
+ * Puts a running job back to pending as if it had never been claimed, so the attempt
+ * is not used up. Returns `false`, changing nothing, if the job is not running its
+ * attempt number `attempt`.
+ *
+ * The next claim gets the same attempt number again, so fencing cannot tell the two
+ * runs apart: the released run must not record anything afterwards.
+ */
+export async function release(pool: Pool, id: string, attempt: number): Promise<boolean> {
+  const { rows } = await pool.query(
+    `UPDATE pgqueue.jobs
+     SET status = 'pending', attempts = attempts - 1, locked_until = NULL
+     WHERE id = $1 AND status = 'running' AND attempts = $2
+     RETURNING id`,
+    [id, attempt],
+  );
+  return rows.length > 0;
+}

@@ -39,6 +39,9 @@ export interface Job<P = unknown> {
  *
  * `signal` is also aborted, with a `LeaseLostError`, if the worker loses its lease on
  * the job. Nothing is then recorded for this run.
+ *
+ * And it is aborted, with a `ShutdownError`, when `stop()` reaches its deadline. The
+ * job is then released for another worker, whatever the handler does next.
  */
 export type Handler<P = unknown> = (job: Job<P>, signal: AbortSignal) => void | Promise<void>;
 
@@ -91,8 +94,8 @@ export interface WorkerOptions {
   /**
    * The longest a handler may run, in milliseconds, an integer from 1. When it takes
    * longer, the job fails with a `TimeoutError`, follows the retry rules, and the
-   * worker's slot is free again. Without it, handlers can run for ever, and so can
-   * `stop()` wait for ever. The handler's `signal` is aborted, but see `Handler` for
+   * worker's slot is free again. Without it, a handler can run for ever, though
+   * `stop()` still gives up on it at its deadline. The handler's `signal` is aborted, but see `Handler` for
    * why that does not stop it by itself.
    */
   timeoutMs?: number;
@@ -109,10 +112,28 @@ export interface WorkerOptions {
 export interface Worker {
   /**
    * Stops claiming jobs, and resolves once the running jobs have finished and
-   * been marked. Jobs that were not claimed stay pending. Safe to call again:
-   * every call returns the same promise.
+   * been marked. Jobs that were not claimed stay pending.
+   *
+   * A job still running after `timeoutMs` is given up on: its `signal` is aborted
+   * and it goes back to pending without using up an attempt, so deploying does not
+   * burn retries. A handler that ignores the signal keeps running until the process
+   * exits, while another worker may already be running the same job.
+   *
+   * Safe to call again: every call returns the same promise, and the first call's
+   * deadline applies.
+   *
+   * @throws `InvalidJobError` if the input is invalid.
    */
-  stop(): Promise<void>;
+  stop(options?: StopOptions): Promise<void>;
+}
+
+/** Settings for stopping a worker. */
+export interface StopOptions {
+  /**
+   * How long, in milliseconds, to wait for running jobs before releasing them. An
+   * integer from 1. Defaults to 30000.
+   */
+  timeoutMs?: number;
 }
 
 /** Anything that can run a query, such as a `Pool` or a `PoolClient` from `pg`. */
