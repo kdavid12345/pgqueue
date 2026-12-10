@@ -36,6 +36,9 @@ export interface Job<P = unknown> {
  * long, and the job fails with a `TimeoutError`. JavaScript cannot kill a running
  * function, so the handler keeps running unless it watches `signal` and stops itself.
  * Meanwhile the job may be tried again, so two runs can overlap.
+ *
+ * `signal` is also aborted, with a `LeaseLostError`, if the worker loses its lease on
+ * the job. Nothing is then recorded for this run.
  */
 export type Handler<P = unknown> = (job: Job<P>, signal: AbortSignal) => void | Promise<void>;
 
@@ -65,6 +68,20 @@ export interface WorkerOptions {
    */
   pollIntervalMs?: number;
   /**
+   * How often, in milliseconds, the worker looks for jobs whose lease has expired
+   * because their worker died, in every queue, and recovers them. Several workers
+   * doing this at once is safe. An integer from 1. Defaults to 10000.
+   */
+  sweepIntervalMs?: number;
+  /**
+   * How long, in milliseconds, a claimed job stays locked without a sign of life. The
+   * worker extends the lease every third of this while the handler runs, so jobs may
+   * run far longer. A shorter lease means a crashed worker's jobs are recovered
+   * sooner. Too short, and a slow database, or a handler that blocks the event loop,
+   * can lose the lease of a healthy job. An integer from 1. Defaults to 30000.
+   */
+  leaseMs?: number;
+  /**
    * How long a failed job waits before its next attempt. Both values are integers of
    * at least 1, and `maxMs` must not be smaller than `baseMs`. Whatever is left out
    * keeps its default, so setting only one of them can conflict with the other's
@@ -81,8 +98,9 @@ export interface WorkerOptions {
   timeoutMs?: number;
   /**
    * Called with database and network errors. The worker keeps going, waiting longer
-   * after each failed claim. Errors thrown by a handler are not passed here: they are
-   * stored on the job. Defaults to emitting a Node.js process warning.
+   * after each failed claim. Failed sweeps and heartbeats are reported here too.
+   * Errors thrown by a handler are not passed here: they are stored on the job.
+   * Defaults to emitting a Node.js process warning.
    */
   onError?: (error: unknown) => void | Promise<void>;
 }

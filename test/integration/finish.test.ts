@@ -47,7 +47,7 @@ describe("markSucceeded", () => {
     const id = await claimOne();
 
     const before = await databaseNow();
-    await markSucceeded(db.pool, id);
+    await markSucceeded(db.pool, id, 1);
     const after = await databaseNow();
 
     const job = await findJob(id);
@@ -59,18 +59,18 @@ describe("markSucceeded", () => {
   it("returns true when it changed a row", async () => {
     const id = await claimOne();
 
-    expect(await markSucceeded(db.pool, id)).toBe(true);
+    expect(await markSucceeded(db.pool, id, 1)).toBe(true);
   });
 
   it("returns false and changes nothing for a job that is not running", async () => {
     const finished = await claimOne();
-    await markSucceeded(db.pool, finished);
+    await markSucceeded(db.pool, finished, 1);
     const neverClaimed = await queue.enqueue("emails", {});
 
     for (const id of [finished, neverClaimed]) {
       const unchanged = await findJob(id);
 
-      expect(await markSucceeded(db.pool, id)).toBe(false);
+      expect(await markSucceeded(db.pool, id, 1)).toBe(false);
       expect(await findJob(id)).toStrictEqual(unchanged);
     }
   });

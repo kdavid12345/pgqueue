@@ -12,6 +12,14 @@ export class TimeoutError extends Error {
 }
 
 /**
+ * The reason a handler's `signal` is aborted when its worker no longer holds the job:
+ * the lease ran out and the job was recovered. Nothing is recorded for that run.
+ */
+export class LeaseLostError extends Error {
+  override readonly name = "LeaseLostError";
+}
+
+/**
  * Throw this from a handler to say that trying again will not help: the job is marked
  * dead at once, whatever its `maxAttempts` is.
  *

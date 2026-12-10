@@ -6,6 +6,8 @@ const { Client, Pool } = pg;
 
 export interface TestDatabase {
   pool: pg.Pool;
+  /** Connection string, for connecting from another process. */
+  url: string;
   drop(): Promise<void>;
 }
 
@@ -36,6 +38,7 @@ export async function createTestDatabase(): Promise<TestDatabase> {
 
   return {
     pool,
+    url: url.toString(),
     async drop() {
       await pool.end();
       await Promise.all(closed);

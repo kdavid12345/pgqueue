@@ -1,8 +1,9 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Pool } from "pg";
 import { claim } from "./claim.js";
-import { TimeoutError } from "./errors.js";
+import { LeaseLostError, TimeoutError } from "./errors.js";
 import { markDead, markRetry, markSucceeded } from "./finish.js";
+import { startHeartbeat } from "./heartbeat.js";
 import {
   computeBackoff,
   decideOutcome,
@@ -10,6 +11,7 @@ import {
   resolveBackoff,
   type DecideOptions,
 } from "./retry.js";
+import { sweep } from "./sweeper.js";
 import type { Handler, Job, Worker, WorkerOptions } from "./types.js";
 import {
   assertFunction,
@@ -19,7 +21,8 @@ import {
 } from "./validate.js";
 
 export const DEFAULT_POLL_INTERVAL_MS = 1_000;
-const LEASE_MS = 30_000;
+export const DEFAULT_SWEEP_INTERVAL_MS = 10_000;
+export const DEFAULT_LEASE_MS = 30_000;
 const MAX_ERROR_DELAY_MS = 30_000;
 
 // Not part of the public API. Tests use it to make the backoff predictable.
@@ -34,7 +37,10 @@ const warnAboutError: NonNullable<WorkerOptions["onError"]> = (error) => {
   process.emitWarning(`pgqueue worker error: ${errorMessage(error)}`);
 };
 
-/** Starts a loop that claims jobs from one queue and runs up to `concurrency` at once. */
+/**
+ * Starts a loop that claims jobs from one queue and runs up to `concurrency` at once,
+ * and a second loop that recovers expired jobs.
+ */
 export function startWorker<P>(
   pool: Pool,
   name: string,
@@ -48,11 +54,15 @@ export function startWorker<P>(
   const {
     concurrency = 1,
     pollIntervalMs = DEFAULT_POLL_INTERVAL_MS,
+    sweepIntervalMs = DEFAULT_SWEEP_INTERVAL_MS,
+    leaseMs = DEFAULT_LEASE_MS,
     onError = warnAboutError,
     timeoutMs,
   } = options;
   assertPositiveInteger("concurrency", concurrency);
   assertPositiveInteger("pollIntervalMs", pollIntervalMs);
+  assertPositiveInteger("sweepIntervalMs", sweepIntervalMs);
+  assertPositiveInteger("leaseMs", leaseMs);
   assertFunction("onError", onError);
   if (timeoutMs !== undefined) assertPositiveInteger("timeoutMs", timeoutMs);
   const retryBackoff = resolveBackoff(options.backoff);
@@ -77,6 +87,8 @@ export function startWorker<P>(
     const run: Promise<unknown> = runJob(pool, job, handler, {
       backoff: retryBackoff,
       random,
+      leaseMs,
+      onError: report,
       ...(timeoutMs === undefined ? {} : { timeoutMs }),
     })
       .catch(report)
@@ -110,7 +122,7 @@ export function startWorker<P>(
     while (!stopping) {
       try {
         const free = concurrency - running.size;
-        const jobs = await claim(pool, name, { limit: free, leaseMs: LEASE_MS });
+        const jobs = await claim(pool, name, { limit: free, leaseMs });
         failures = 0;
         for (const job of jobs) start(job as Job<P>);
 
@@ -127,67 +139,116 @@ export function startWorker<P>(
     await Promise.all(running);
   }
 
-  // The loop starts after `work()` returns, so an immediate `stop()` claims nothing.
-  const finished = Promise.resolve().then(loop);
+  const sweeperTimer = new AbortController();
+
+  // A loop rather than `setInterval`, so a slow sweep never overlaps the next one.
+  async function sweepLoop(): Promise<void> {
+    while (!stopping) {
+      try {
+        await sleep(sweepIntervalMs, undefined, { signal: sweeperTimer.signal });
+      } catch {
+        return; // Aborted by `stop()`.
+      }
+      await sweep(pool).catch(report);
+    }
+  }
+
+  // The loops start after `work()` returns, so an immediate `stop()` claims nothing.
+  const finished = Promise.resolve().then(async () => {
+    await Promise.all([loop(), sweepLoop()]);
+  });
 
   return {
     stop() {
       stopping = true;
       wake();
+      sweeperTimer.abort();
       return finished;
     },
   };
+}
+
+interface RunOptions extends Partial<DecideOptions> {
+  timeoutMs?: number;
+  /** The lease the job was claimed with. Without it, there is no heartbeat. */
+  leaseMs?: number;
+  /** Called when a heartbeat fails. */
+  onError?: (error: unknown) => void;
 }
 
 /**
  * Runs a claimed job through the handler and records the outcome. When the handler
  * throws, `decideOutcome` chooses between a retry and giving up, and this function
  * only carries that out.
+ *
+ * The lease is extended while the handler runs. If it turns out to be lost, the
+ * handler's signal is aborted and nothing is recorded: the job is no longer ours.
  */
 export async function runJob<P>(
   pool: Pool,
   job: Job<P>,
   handler: Handler<P>,
-  { timeoutMs, ...retry }: Partial<DecideOptions> & { timeoutMs?: number } = {},
+  { timeoutMs, leaseMs, onError = () => undefined, ...retry }: RunOptions = {},
 ): Promise<void> {
+  const controller = new AbortController();
+  const stopHeartbeat =
+    leaseMs === undefined
+      ? undefined
+      : startHeartbeat(pool, job, leaseMs, {
+          onLost: () => {
+            controller.abort(new LeaseLostError(`Lost the lease on job ${job.id}`));
+          },
+          onError,
+        });
+
+  let failure: { error: unknown } | undefined;
   try {
-    await callHandler(job, handler, timeoutMs);
+    await callHandler(job, handler, controller, timeoutMs);
   } catch (error) {
-    const message = errorMessage(error);
-    const outcome = decideOutcome(job, error, { backoff: DEFAULT_BACKOFF, ...retry });
-    if (outcome.kind === "retry") await markRetry(pool, job.id, message, outcome.delayMs);
-    else await markDead(pool, job.id, message);
+    failure = { error };
+  } finally {
+    await stopHeartbeat?.();
+  }
+  if (controller.signal.reason instanceof LeaseLostError) return;
+
+  // A database error from here on is not the job's fault.
+  if (!failure) {
+    await markSucceeded(pool, job.id, job.attempts);
     return;
   }
-  // A database error here is not the job's fault.
-  await markSucceeded(pool, job.id);
+  const message = errorMessage(failure.error);
+  const outcome = decideOutcome(job, failure.error, { backoff: DEFAULT_BACKOFF, ...retry });
+  if (outcome.kind === "retry") {
+    await markRetry(pool, job.id, job.attempts, message, outcome.delayMs);
+  } else {
+    await markDead(pool, job.id, job.attempts, message);
+  }
 }
 
-// Runs the handler, giving up on it after `timeoutMs`. A handler that has timed out
+// Runs the handler, giving up on it when `controller` is aborted, which happens here
+// after `timeoutMs`, or in `runJob` when the lease is lost. An abandoned handler
 // keeps running in the background, and its result is ignored.
 async function callHandler<P>(
   job: Job<P>,
   handler: Handler<P>,
+  controller: AbortController,
   timeoutMs: number | undefined,
 ): Promise<void> {
-  const controller = new AbortController();
-  if (timeoutMs === undefined) {
-    await handler(job, controller.signal);
-    return;
-  }
-
-  let timer: NodeJS.Timeout | undefined;
-  const timedOut = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => {
-      const error = new TimeoutError(`Handler timed out after ${String(timeoutMs)} ms`);
-      controller.abort(error);
-      reject(error);
-    }, timeoutMs);
+  const aborted = new Promise<never>((_resolve, reject) => {
+    controller.signal.addEventListener("abort", () => {
+      reject(controller.signal.reason as Error);
+    });
   });
+  const timer =
+    timeoutMs === undefined
+      ? undefined
+      : setTimeout(() => {
+          controller.abort(new TimeoutError(`Handler timed out after ${String(timeoutMs)} ms`));
+        }, timeoutMs);
   try {
     // `race` also keeps a late rejection from the abandoned handler from going
     // unhandled.
-    await Promise.race([Promise.resolve(handler(job, controller.signal)), timedOut]);
+    await Promise.race([Promise.resolve(handler(job, controller.signal)), aborted]);
   } finally {
     // Otherwise the timer would keep the process alive until it fired.
     clearTimeout(timer);
